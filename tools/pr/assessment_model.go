@@ -56,8 +56,10 @@ func feedbackQuestion(key string) decisions.Question {
 		Instructions: decisions.EvidenceInstructions("Classify only " + key + ". What still needs attention? " +
 			"An approval may include actionable nits. Prefer a concrete issue over praise. " +
 			"For review bodies consider only requests beyond linked inline threads, including outside-diff findings. " +
+			"For issue comments with opened_by_author=true, use reviewer_next for unanswered requests to reviewers and informational for routine updates. " +
+			"A later comment only answers a question if it addresses the same issue. " +
 			"Ignore bot status notices and summary counts. A later approval by the same reviewer supersedes an old change request. " +
-			"A later author comment counts only if it clearly answers this item. Choose uncertain if context is insufficient."),
+			"Choose uncertain if context is insufficient."),
 		Choices: []decisions.ChoiceOption{
 			option("fix_now", "A specific outstanding fix or suggestion belongs in this PR, including small correctness or usability nits."),
 			option("follow_up", "A useful improvement is explicitly deferred or better tracked separately, and tracking is still needed."),
@@ -240,17 +242,26 @@ func collectFeedback(s Snapshot, a *Assessment, textLimit int) feedbackBatch {
 		item := ReviewItem{Source: "review", ID: feedbackID(r.ID, r.NodeID), URL: r.URL, Author: r.Author.Login, Bot: bot, ReviewState: r.State, Commit: r.CommitID, Outdated: r.CommitID != "" && r.CommitID != a.HeadSHA}
 		batch.add(a, item, f, limit)
 	}
-	for _, c := range slices.Backward(s.IssueComments) {
+	var latestReviewer *Comment
+	for i, c := range slices.Backward(s.IssueComments) {
 		if strings.TrimSpace(c.Body) == "" {
-			continue
-		}
-		if sameActor(prAuthor, c.Author) {
 			continue
 		}
 		f := feedback{Body: c.Body}
 		addContext(&f, c.CreatedAt)
+		byAuthor := sameActor(prAuthor, c.Author)
+		if byAuthor {
+			if latestReviewer != nil && !c.CreatedAt.IsZero() && latestReviewer.CreatedAt.After(c.CreatedAt) {
+				f.LatestReviewerComment = latestReviewer.Body
+			}
+		} else if latestReviewer == nil && !c.CreatedAt.IsZero() {
+			latestReviewer = &s.IssueComments[i]
+		}
 		_, bot := authorKind(c.Author)
-		batch.add(a, ReviewItem{Source: "issue_comment", ID: feedbackID(c.ID, c.NodeID), URL: c.URL, Author: c.Author.Login, Bot: bot}, f, limit)
+		batch.add(a, ReviewItem{
+			Source: "issue_comment", ID: feedbackID(c.ID, c.NodeID), URL: c.URL,
+			Author: c.Author.Login, Bot: bot, OpenedByAuthor: byAuthor,
+		}, f, limit)
 	}
 	return batch
 }

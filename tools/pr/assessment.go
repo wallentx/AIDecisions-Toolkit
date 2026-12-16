@@ -175,9 +175,12 @@ func (a *Assessment) reviewAction(item *ReviewItem) {
 	case "follow_up":
 		action = "track_follow_up"
 	case "question":
-		action = "respond"
+		owner, action = item.responder(), "respond"
 	case "reviewer_next":
 		owner, action = "reviewer", "verify_reply"
+		if item.Source == "issue_comment" && item.OpenedByAuthor {
+			action = "respond"
+		}
 	case "uncertain", "unassessed":
 		owner, action = "unknown", "inspect_feedback"
 	}

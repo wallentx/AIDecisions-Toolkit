@@ -62,7 +62,10 @@ merge eligibility. Closed and merged PRs have no pending actions.
 ### Feedback and resolutions
 
 The model considers unresolved threads, submitted review bodies including
-approvals, and ordinary comments. It distinguishes work for this PR
+approvals, and ordinary comments. The model evaluates the PR author's own
+comments too. An unanswered request to a reviewer can put the next action
+on that reviewer even after approval. Routine updates need no response.
+The assessment distinguishes work for this PR
 (`fix_now`), separate tracking (`follow_up`), questions, reviewer handoffs and
 informational messages. Linked thread counts and later replies help separate
 bot summaries from independent findings. The report keeps a thread open

@@ -134,6 +134,55 @@ func assessmentModel(t *testing.T, classify func(feedback) string) config.Option
 	return config.Options{Provider: "gemini", Model: "gemini-decision-2", Endpoint: srv.URL}
 }
 
+func TestApprovedPRWithStandaloneAuthorComment(t *testing.T) {
+	for _, tc := range []struct {
+		body, classification, state string
+	}{
+		{"@reviewer, which API should I use?", "reviewer_next", "waiting"},
+		{"I updated the changelog.", "informational", "no_pending_action"},
+	} {
+		t.Run(tc.classification, func(t *testing.T) {
+			s := assessmentFixture()
+			s.PullRequest.ReviewDecision = "APPROVED"
+			s.IssueComments = []Comment{{ID: 42, Author: s.PullRequest.Author, Body: tc.body}}
+			opts := assessmentModel(t, func(f feedback) string {
+				if !f.OpenedByAuthor || f.Source != "issue_comment" || f.Body != tc.body {
+					t.Errorf("wrong author evidence: %+v", f)
+				}
+				return tc.classification
+			})
+			assessPR(t.Context(), &s, opts, 4000)
+			a := s.Assessment
+			if !a.Complete || a.State != tc.state || len(a.Items) != 1 || !a.Items[0].OpenedByAuthor || a.Items[0].ID != "42" {
+				t.Fatalf("unexpected assessment: %+v", a)
+			}
+			if tc.state == "waiting" && (!slices.Equal(a.WaitingOn, []string{"reviewer"}) || !hasAction(a, "reviewer", "respond")) {
+				t.Fatalf("wrong owner: %+v", a)
+			}
+		})
+	}
+}
+
+func TestAuthorQuestionIncludesLaterReviewerContext(t *testing.T) {
+	s := assessmentFixture()
+	s.PullRequest.ReviewDecision = "APPROVED"
+	at := time.Unix(100, 0)
+	s.IssueComments = []Comment{
+		{ID: 1, Author: s.PullRequest.Author, Body: "Which API should I use?", CreatedAt: at},
+		{ID: 2, Author: Actor{Login: "reviewer"}, Body: "Use v2.", CreatedAt: at.Add(time.Minute)},
+	}
+	opts := assessmentModel(t, func(f feedback) string {
+		if f.OpenedByAuthor && f.LatestReviewerComment != "Use v2." {
+			t.Error("missing later response to the author's question")
+		}
+		return "informational"
+	})
+	assessPR(t.Context(), &s, opts, 4000)
+	if len(s.Assessment.Items) != 2 || s.Assessment.State != "no_pending_action" {
+		t.Fatalf("unexpected assessment: %+v", s.Assessment)
+	}
+}
+
 func TestOwnershipCombinesFeedbackInOneCall(t *testing.T) {
 	s := assessmentFixture()
 	s.PullRequest.Body = "do-not-send"
@@ -155,6 +204,8 @@ func TestOwnershipCombinesFeedbackInOneCall(t *testing.T) {
 	}
 	opts := assessmentModel(t, func(f feedback) string {
 		switch {
+		case f.Source == "issue_comment" && f.OpenedByAuthor:
+			return "informational"
 		case f.Source == "issue_comment":
 			if !slices.Contains(f.LaterAuthorComments, "Fixed X in abc123") {
 				t.Error("missing followup")
@@ -177,7 +228,7 @@ func TestOwnershipCombinesFeedbackInOneCall(t *testing.T) {
 	})
 	assessPR(t.Context(), &s, opts, 4000)
 	a := s.Assessment
-	if !a.Complete || a.ModelRequests != 1 || a.OpenThreads != 2 || a.NeedsReply != 1 || len(a.Items) != 6 {
+	if !a.Complete || a.ModelRequests != 1 || a.OpenThreads != 2 || a.NeedsReply != 1 || len(a.Items) != 8 {
 		t.Fatalf("assessment = %+v", a)
 	}
 	for _, pair := range [][2]string{{"author", "verify_and_fix"}, {"author", "track_follow_up"}, {"author", "respond"}, {"reviewer", "verify_reply"}, {"reviewer", "submit_review"}, {"ci", "finish_checks"}} {
