@@ -42,7 +42,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, transport *ht
 	providerList := strings.Join(decisions.ProviderIDs(), ", ")
 	envList := strings.Join(decisions.ProviderEnvVars(), ", ")
 	providerFlag := flags.String("provider", "", "Decisions provider: "+providerList)
-	model := flags.String("model", "", "Decisions model (default: configured or provider default)")
+	model := flags.String("model", "", "Decisions model (required unless configured)")
 	endpoint := flags.String("endpoint", "", "override Decisions API endpoint URL")
 	apiKeyFile := flags.String("api-key-file", "", "file containing the selected provider's API key")
 	dryRun := flags.Bool("dry-run", false, "print the resolved provider target and wire request without an API call or key")
@@ -51,7 +51,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, transport *ht
 	timeout := flags.Float64("timeout", 30, "request deadline in seconds")
 	showVersion := flags.Bool("version", false, "print tool and suite release versions")
 	flags.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: AID.diff [options]\n\nEvaluate a diff using configurable Decisions API checks.\nProviders: %s (default: %s).\nLive requests send the diff and context to the selected provider; --dry-run previews locally.\nCredentials: %s, then provider api_key_file in suite config.\nOutput defaults to JSON for pipes and agents, or a table in a terminal.\n\n", providerList, decisions.DefaultProvider, envList)
+		fmt.Fprintf(stderr, "Usage: AID.diff [options]\n\nEvaluate a diff using configurable Decisions API checks.\nProviders: %s.\nSelect a provider and model with AID -c or --provider and --model.\nLive requests send the diff and context to the selected provider; --dry-run previews locally.\nCredentials: %s, then provider api_key_file in suite config.\nOutput defaults to JSON for pipes and agents, or a table in a terminal.\n\n", providerList, envList)
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {

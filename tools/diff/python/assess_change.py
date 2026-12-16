@@ -16,13 +16,14 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL = "gpt-6-luna"
 ENDPOINT = "https://api.openai.com/v1/decisions"
 MAX_RESPONSE_BYTES = 4 << 20
 
 
-def build_request(diff, *, context="", checks=None):
+def build_request(diff, *, model=None, context="", checks=None):
     """Build a request independently of transport or application policy."""
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("select a Decisions model explicitly with model= (CLI: --model MODEL)")
     if not isinstance(diff, str) or not diff.strip():
         raise ValueError("provide a nonempty diff")
     if checks is None:
@@ -35,7 +36,7 @@ def build_request(diff, *, context="", checks=None):
     ):
         raise ValueError("check names and instructions must be nonempty strings")
     return {
-        "model": MODEL,
+        "model": model.strip(),
         "input": json.dumps({"diff": diff, "context": context}),
         "questions": [
             {
@@ -56,14 +57,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def assess_change(diff, *, context="", checks=None, api_key=None,
+def assess_change(diff, *, model=None, context="", checks=None, api_key=None,
                   timeout=30, endpoint=ENDPOINT):
     """Return named predicate/refusal answers; never interpret them as approval.
 
     The optional endpoint parameter supports local mocks or an explicit API
     proxy. The CLI always uses OpenAI's official endpoint. No retries are made.
     """
-    payload = build_request(diff, context=context, checks=checks)
+    payload = build_request(diff, model=model, context=context, checks=checks)
     if not math.isfinite(timeout) or not 0 < timeout <= 3600:
         raise ValueError("timeout must be greater than 0 and at most 3600 seconds")
     key = (os.environ.get("OPENAI_API_KEY", "") if api_key is None else api_key).strip()
@@ -128,6 +129,7 @@ def main(argv=None):
     sources.add_argument("--diff", type=Path, help="read a diff file (default: stdin)")
     sources.add_argument("--staged", action="store_true", help="read git diff --cached")
     sources.add_argument("--example", action="store_true", help="use the bundled API compatibility example")
+    parser.add_argument("--model", required=True, help="OpenAI Decisions model ID (required; no default)")
     parser.add_argument("--checks", type=Path, help="JSON object mapping names to question strings")
     parser.add_argument("--context", default="", help="additional evidence about the change")
     parser.add_argument("--dry-run", action="store_true", help="preview request; no API call or key")
@@ -156,13 +158,13 @@ def main(argv=None):
             checks = json.loads(args.checks.read_text(encoding="utf-8"))
             if not isinstance(checks, dict):
                 parser.error("checks must be a JSON object mapping names to question strings")
-        payload = build_request(diff, context=args.context, checks=checks)
+        payload = build_request(diff, model=args.model, context=args.context, checks=checks)
         if args.dry_run:
             print(json.dumps(payload, indent=2))
             return 0
         if not os.environ.get("OPENAI_API_KEY", "").strip():
             raise RuntimeError("set OPENAI_API_KEY before making an API request; --dry-run needs no key")
-        answers = assess_change(diff, context=args.context, checks=checks, timeout=args.timeout)
+        answers = assess_change(diff, model=args.model, context=args.context, checks=checks, timeout=args.timeout)
         if args.json:
             print(json.dumps(answers, indent=2))
         else:

@@ -23,11 +23,21 @@ func TestDryRunConfigAndFlagPrecedence(t *testing.T) {
 	writeFile(t, checks, `{"custom":"Does this change behavior?"}`)
 	cfg := filepath.Join(dir, "config.yml")
 	writeFile(t, cfg, fmt.Sprintf(`global:
+  provider: openai
   model: global-model
   context: global context
   timeout_seconds: 7
   output: text
   api_key_file: %q
+providers:
+  typesafe:
+    model: jev-latest
+  gemini:
+    model: gemini-decision-2
+  nvidia:
+    model: nvidia/nemotron-3.5-decision-8b
+  openrouter:
+    model: ~typesafe/jev-latest
 tools:
   diff:
     model: tool-model
@@ -45,9 +55,11 @@ tools:
 	}{
 		{"tool", nil, decisions.ProviderOpenAI, decisions.OpenAIEndpoint, "tool-model", "tool context"},
 		{"flags", []string{"--model", "flag-model", "--context", ""}, decisions.ProviderOpenAI, decisions.OpenAIEndpoint, "flag-model", ""},
-		{"switch_to_typesafe", []string{"--provider", "typesafe"}, decisions.ProviderTypeSafe, decisions.TypeSafeEndpoint, decisions.TypeSafeDefaultModel, "tool context"},
-		{"switch_to_gemini", []string{"--provider", "gemini"}, decisions.ProviderGemini, decisions.GeminiEndpoint, decisions.GeminiDefaultModel, "tool context"},
-		{"switch_to_openrouter", []string{"--provider", "openrouter"}, decisions.ProviderOpenRouter, decisions.OpenRouterEndpoint, decisions.OpenRouterDefaultModel, "tool context"},
+		{"switch_to_typesafe", []string{"--provider", "typesafe"}, decisions.ProviderTypeSafe, decisions.TypeSafeEndpoint, "jev-latest", "tool context"},
+		{"switch_to_gemini", []string{"--provider", "gemini"}, decisions.ProviderGemini, decisions.GeminiEndpoint, "gemini-decision-2", "tool context"},
+		{"pinned_gemini_decision_1", []string{"--provider", "gemini", "--model", "gemini-decision-1"}, decisions.ProviderGemini, decisions.GeminiEndpoint, "gemini-decision-1", "tool context"},
+		{"switch_to_nvidia", []string{"--provider", "nvidia"}, decisions.ProviderNVIDIA, decisions.NVIDIAEndpoint, "nvidia/nemotron-3.5-decision-8b", "tool context"},
+		{"switch_to_openrouter", []string{"--provider", "openrouter"}, decisions.ProviderOpenRouter, decisions.OpenRouterEndpoint, "~typesafe/jev-latest", "tool context"},
 		{"switch_to_litellm", []string{"--provider", "litellm", "--model", "jev", "--endpoint", "http://127.0.0.1:4000"}, decisions.ProviderLiteLLM, "http://127.0.0.1:4000/v1/decisions", "jev", "tool context"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -81,7 +93,7 @@ tools:
 				if wire.Model != test.wantModel || input["context"] != test.wantContext || len(wire.Questions) != 1 || wire.Questions[0].Name != "custom" || wire.Questions[0].Type != "predicate" {
 					t.Fatalf("unexpected OpenAI/LiteLLM wire request: %+v, %+v", wire, input)
 				}
-			case decisions.ProviderTypeSafe, decisions.ProviderOpenRouter:
+			case decisions.ProviderTypeSafe, decisions.ProviderNVIDIA, decisions.ProviderOpenRouter:
 				var wire struct {
 					Model     string                    `json:"model"`
 					State     string                    `json:"state"`
@@ -95,7 +107,7 @@ tools:
 					t.Fatal(err)
 				}
 				if wire.Model != test.wantModel || state["context"] != test.wantContext || wire.Questions["custom"]["type"] != "noul" {
-					t.Fatalf("unexpected TypeSafe/OpenRouter wire request: %+v", wire)
+					t.Fatalf("unexpected System One wire request: %+v", wire)
 				}
 			case decisions.ProviderGemini:
 				var wire struct {
@@ -118,12 +130,84 @@ tools:
 	}
 }
 
+func TestSelectionRequiredBeforeInputOrCredentials(t *testing.T) {
+	for _, env := range decisions.ProviderEnvVars() {
+		t.Setenv(env, "")
+	}
+	for _, tc := range []struct {
+		name   string
+		config string
+		args   []string
+	}{
+		{"first_use", "", nil},
+		{"empty_config", "{}", nil},
+		{"provider_only_config", "global:\n  provider: gemini", nil},
+		{"model_only_config", "global:\n  model: gemini-decision-2", nil},
+		{"provider_only_flag", "{}", []string{"--provider", "gemini"}},
+		{"model_only_flag", "{}", []string{"--model", "gemini-decision-2"}},
+		{"switch_without_profile", "global:\n  provider: openai\n  model: gpt-6-luna-decisions", []string{"--provider", "gemini"}},
+	} {
+		for _, dry := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/dry=%t", tc.name, dry), func(t *testing.T) {
+				dir := t.TempDir()
+				t.Setenv("XDG_CONFIG_HOME", dir)
+				args := append([]string{}, tc.args...)
+				if tc.config != "" {
+					path := filepath.Join(dir, "config.yml")
+					writeFile(t, path, tc.config+"\n")
+					args = append(args, "--config", path)
+				}
+				if dry {
+					args = append(args, "--dry-run")
+				}
+				var out, stderr bytes.Buffer
+				input := &unreadDiff{t: t}
+				client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					t.Fatal("selection failure must not call the provider")
+					return nil, nil
+				})}
+				code := run(args, input, &out, &stderr, client)
+				if code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), "AID -c") {
+					t.Fatalf("expected selection guidance, code=%d stdout=%s stderr=%s", code, &out, &stderr)
+				}
+			})
+		}
+	}
+}
+
+type unreadDiff struct{ t *testing.T }
+
+func (r *unreadDiff) Read([]byte) (int, error) {
+	r.t.Fatal("selection failure must not read the diff")
+	return 0, io.EOF
+}
+
+func TestExplicitSelectionNeedsNoKeyForDryRun(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("GEMINI_API_KEY", "")
+	for _, dry := range []bool{false, true} {
+		args := []string{"--provider", "gemini", "--model", "gemini-decision-2", "--example"}
+		if dry {
+			args = append(args, "--dry-run")
+		}
+		var out, stderr bytes.Buffer
+		code := Run(args, strings.NewReader(""), &out, &stderr)
+		if dry && (code != 0 || !strings.Contains(out.String(), "gemini-decision-2")) {
+			t.Fatalf("explicit dry run failed: code=%d stderr=%s", code, &stderr)
+		}
+		if !dry && (code != 1 || !strings.Contains(stderr.String(), "GEMINI_API_KEY")) {
+			t.Fatalf("expected missing credential after selection: code=%d stderr=%s", code, &stderr)
+		}
+	}
+}
+
 func TestLiveCredentialOutputAndRefusal(t *testing.T) {
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "key")
 	writeFile(t, keyPath, "file-key\n")
 	cfg := filepath.Join(dir, "config.yml")
-	writeFile(t, cfg, fmt.Sprintf("global:\n  api_key_file: %q\n", keyPath))
+	writeFile(t, cfg, fmt.Sprintf("global:\n  provider: openai\n  model: gpt-6-luna-decisions\n  api_key_file: %q\n", keyPath))
 	for _, test := range []struct {
 		name     string
 		envKey   string
@@ -142,7 +226,7 @@ func TestLiveCredentialOutputAndRefusal(t *testing.T) {
 			calls := 0
 			transport := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
-				if r.URL.String() != decisions.Endpoint || r.Header.Get("Authorization") != "Bearer "+test.wantKey {
+				if r.URL.String() != decisions.OpenAIEndpoint || r.Header.Get("Authorization") != "Bearer "+test.wantKey {
 					t.Error("unexpected endpoint or credential")
 				}
 				deadline, ok := r.Context().Deadline()
@@ -197,6 +281,12 @@ func TestLiveMultiProviderRoutingAndCredentialIsolation(t *testing.T) {
 	writeFile(t, cfg, fmt.Sprintf(`global:
   api_key_file: %q
 providers:
+  typesafe:
+    model: jev-latest
+  gemini:
+    model: gemini-decision-2
+  nvidia:
+    model: nvidia/nemotron-3.5-decision-8b
   litellm:
     endpoint: https://gateway.example.test
 `, openAIKeyFile))
@@ -204,6 +294,7 @@ providers:
 	t.Setenv("OPENAI_API_KEY", "openai-secret-env")
 	t.Setenv("TYPESAFE_API_KEY", "typesafe-secret-env")
 	t.Setenv("GEMINI_API_KEY", "gemini-secret-env")
+	t.Setenv("NVIDIA_API_KEY", "nvidia-secret-env")
 	t.Setenv("OPENROUTER_API_KEY", "openrouter-secret-env")
 	t.Setenv("LITELLM_API_KEY", "litellm-secret-env")
 
@@ -231,6 +322,7 @@ providers:
 		},
 		{
 			provider:   "gemini",
+			extraArgs:  []string{"--model", "gemini-decision-2"},
 			wantURL:    "https://generativelanguage.googleapis.com/v1beta/decisions",
 			authHeader: "x-goog-api-key",
 			wantAuth:   "gemini-secret-env",
@@ -243,9 +335,23 @@ providers:
 			}`,
 		},
 		{
+			provider:   "nvidia",
+			wantURL:    "https://integrate.api.nvidia.com/v1/systemone",
+			authHeader: "Authorization",
+			wantAuth:   "Bearer nvidia-secret-env",
+			respBody: `{
+                "model": "nvidia/nemotron-3.5-decision-8b",
+                "answers": {
+                    "breaks_compatibility": {"type":"noul", "noul":0.1},
+                    "changes_behavior": {"type":"noul", "noul":0.8},
+                    "security_sensitive": {"type":"noul", "noul":0.2}
+                }
+            }`,
+		},
+		{
 			provider:   "openrouter",
 			extraArgs:  []string{"--model", "google/gemini-decision-1"},
-			wantURL:    "https://openrouter.ai/api/alpha/decisions",
+			wantURL:    "https://openrouter.ai/api/v1/decisions",
 			authHeader: "Authorization",
 			wantAuth:   "Bearer openrouter-secret-env",
 			respBody: `{
@@ -344,7 +450,7 @@ func TestVersionDoesNotNeedConfig(t *testing.T) {
 func TestInvalidCLIInput(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.yml")
-	writeFile(t, cfg, "{}\n")
+	writeFile(t, cfg, "global:\n  provider: openai\n  model: gpt-6-luna-decisions\n")
 	checks := filepath.Join(dir, "checks.json")
 	writeFile(t, checks, "null")
 	badGeminiChecks := filepath.Join(dir, "bad-gemini-checks.json")
@@ -361,7 +467,7 @@ func TestInvalidCLIInput(t *testing.T) {
 		{"--example", "--endpoint", "ftp://bad.example.com", "--dry-run"},
 		{"--example", "--provider", "litellm", "--dry-run"},
 		{"--example", "--provider", "litellm", "--model", "jev", "--dry-run"},
-		{"--example", "--provider", "gemini", "--checks", badGeminiChecks, "--dry-run"},
+		{"--example", "--provider", "gemini", "--model", "gemini-decision-2", "--checks", badGeminiChecks, "--dry-run"},
 		{"--dry-run"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -377,7 +483,7 @@ func TestInvalidCLIInput(t *testing.T) {
 func TestStagedDiffInUnbornRepository(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.yml")
-	writeFile(t, cfg, "{}\n")
+	writeFile(t, cfg, "global:\n  provider: openai\n  model: gpt-6-luna-decisions\n")
 	for _, args := range [][]string{{"init", "--quiet", dir}, {"-C", dir, "add", "sample.py"}} {
 		if args[0] == "-C" {
 			writeFile(t, filepath.Join(dir, "sample.py"), "answer = 42\n")
@@ -397,7 +503,7 @@ func TestStagedDiffInUnbornRepository(t *testing.T) {
 func TestStagedOutsideGitRepository(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.yml")
-	writeFile(t, cfg, "{}\n")
+	writeFile(t, cfg, "global:\n  provider: openai\n  model: gpt-6-luna-decisions\n")
 	t.Chdir(dir)
 	var out, stderr bytes.Buffer
 	code := Run([]string{"--config", cfg, "--staged", "--dry-run"}, strings.NewReader(""), &out, &stderr)
@@ -432,7 +538,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func TestInputSizeLimits(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.yml")
-	writeFile(t, cfg, "{}\n")
+	writeFile(t, cfg, "global:\n  provider: openai\n  model: gpt-6-luna-decisions\n")
 	for _, source := range []string{"stdin", "file", "checks"} {
 		for _, extra := range []int{0, 1} {
 			t.Run(fmt.Sprintf("%s/%d-extra", source, extra), func(t *testing.T) {
@@ -489,7 +595,7 @@ func TestBuildRequestSizeLimits(t *testing.T) {
 func TestStagedDiffSizeLimit(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.yml")
-	writeFile(t, cfg, "{}\n")
+	writeFile(t, cfg, "global:\n  provider: openai\n  model: gpt-6-luna-decisions\n")
 	git := func(args ...string) []byte {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()

@@ -7,16 +7,30 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
-	TypeSafeDefaultModel   = "jev-latest"
 	TypeSafeEndpoint       = "https://api.typesafe.ai/v1/systemone"
 	typeSafeDisplayName    = "TypeSafe System One API"
 	typeSafeMaxScoreLevels = 10
+	NVIDIAEndpoint         = "https://integrate.api.nvidia.com/v1/systemone"
+	SubQEndpoint           = "https://api.subq.ai/v1/systemone"
+	CelerisEndpoint        = "https://inference.celeris.ai/celeris-1-decision/v1/systemone"
+	FastinoEndpoint        = "https://api.fastino.ai/v1/systemone"
 )
 
-type typeSafeAdapter struct{}
+// Several native providers serve the System One protocol with different limits.
+type systemOneAdapter struct {
+	ProviderInfo
+	maxQuestions int
+	maxLevels    int
+}
+
+func newSystemOneAdapter(provider Provider, maxQuestions, maxLevels int) systemOneAdapter {
+	info, _ := LookupProvider(provider)
+	return systemOneAdapter{ProviderInfo: info, maxQuestions: maxQuestions, maxLevels: maxLevels}
+}
 
 type systemOneWireRequest struct {
 	Model     string                           `json:"model"`
@@ -30,70 +44,52 @@ type systemOneWireQuestion struct {
 	Criteria     any    `json:"criteria,omitempty"`
 }
 
-func (typeSafeAdapter) resolveTarget(model, endpoint string) (string, string, error) {
-	resolvedModel := strings.TrimSpace(model)
-	if resolvedModel == "" {
-		resolvedModel = TypeSafeDefaultModel
-	}
-	resolvedEndpoint := strings.TrimSpace(endpoint)
-	if resolvedEndpoint == "" {
-		resolvedEndpoint = TypeSafeEndpoint
-	}
-	if _, err := ValidateEndpoint(resolvedEndpoint); err != nil {
-		return "", "", err
-	}
-	return resolvedModel, resolvedEndpoint, nil
-}
-
-func (a typeSafeAdapter) preview(req Request, defaultModel, endpoint string) (Preview, error) {
-	if err := ValidateRequest(req); err != nil {
-		return Preview{}, err
-	}
-	reqModel := req.Model
-	if strings.TrimSpace(reqModel) == "" {
-		reqModel = defaultModel
-	}
-	model, targetURL, err := a.resolveTarget(reqModel, endpoint)
+func (a systemOneAdapter) prepare(req Request, clientModel, endpoint string) (Preview, map[string]map[string]ChoiceValue, error) {
+	model, err := requestModel(req, clientModel)
 	if err != nil {
-		return Preview{}, err
+		return Preview{}, nil, err
 	}
-	body, _, err := encodeSystemOneWireRequest(ProviderTypeSafe, model, req, 0, typeSafeMaxScoreLevels)
+	targetURL, err := nativeEndpoint(endpoint, a.DefaultEndpoint)
 	if err != nil {
-		return Preview{}, err
+		return Preview{}, nil, err
+	}
+	body, choiceMaps, err := encodeSystemOneWireRequest(a.ID, model, req, a.maxQuestions, a.maxLevels)
+	if err != nil {
+		return Preview{}, nil, err
+	}
+	if a.ID == ProviderCeleris && len(body) > 8<<20 {
+		return Preview{}, nil, &UnsupportedError{Provider: a.ID, Feature: "request body larger than 8 MiB"}
 	}
 	return Preview{
-		Provider: ProviderTypeSafe,
+		Provider: a.ID,
 		Endpoint: targetURL,
 		Model:    model,
 		Request:  body,
-	}, nil
+	}, choiceMaps, nil
 }
 
-func (a typeSafeAdapter) decide(ctx context.Context, c Client, req Request) (Response, error) {
-	if err := ValidateRequest(req); err != nil {
-		return Response{}, err
-	}
-	reqModel := req.Model
-	if strings.TrimSpace(reqModel) == "" {
-		reqModel = c.Model
-	}
-	model, targetURL, err := a.resolveTarget(reqModel, c.Endpoint)
+func (a systemOneAdapter) preview(req Request, clientModel, endpoint string) (Preview, error) {
+	preview, _, err := a.prepare(req, clientModel, endpoint)
+	return preview, err
+}
+
+func (a systemOneAdapter) decide(ctx context.Context, c Client, req Request) (Response, error) {
+	preview, choiceMaps, err := a.prepare(req, c.Model, c.Endpoint)
 	if err != nil {
 		return Response{}, err
 	}
-	body, choiceMaps, err := encodeSystemOneWireRequest(ProviderTypeSafe, model, req, 0, typeSafeMaxScoreLevels)
-	if err != nil {
-		return Response{}, err
-	}
-	if err := ValidateAPIKey(c.APIKey, ProviderTypeSafe); err != nil {
+	if err := ValidateAPIKey(c.APIKey, a.ID); err != nil {
 		return Response{}, err
 	}
 	headers := map[string]string{"Authorization": "Bearer " + c.APIKey}
-	respBytes, err := postJSON(ctx, ProviderTypeSafe, typeSafeDisplayName, targetURL, headers, body, c.HTTP, nil)
+	if a.ID == ProviderFastino {
+		headers = map[string]string{"X-API-Key": c.APIKey}
+	}
+	respBytes, err := postJSON(ctx, a.ID, a.DisplayName, preview.Endpoint, headers, preview.Request, c.HTTP, nil)
 	if err != nil {
 		return Response{}, err
 	}
-	return decodeSystemOneWireResponse(ProviderTypeSafe, typeSafeDisplayName, req, choiceMaps, false, false, respBytes)
+	return decodeSystemOneWireResponse(a.ID, a.DisplayName, req, choiceMaps, false, false, respBytes)
 }
 
 func encodeSystemOneWireRequest(
@@ -112,6 +108,9 @@ func encodeSystemOneWireRequest(
 	questions := make(map[string]systemOneWireQuestion, len(req.Questions))
 	choiceMaps := make(map[string]map[string]ChoiceValue)
 	for _, q := range req.Questions {
+		if provider == ProviderSubQ && utf8.RuneCountInString(q.Name) > 100 {
+			return nil, nil, &UnsupportedError{Provider: provider, Feature: "question name longer than 100 characters"}
+		}
 		kind, err := canonicalQuestionType(q.Type)
 		if err != nil {
 			return nil, nil, err
@@ -168,7 +167,7 @@ func encodeSystemOneWireRequest(
 	return body, choiceMaps, nil
 }
 
-// decodeMapKeyedResponse normalizes both TypeSafe System One and Google Gemini
+// decodeSystemOneWireResponse normalizes System One and Google Gemini
 // answer maps, enforcing unique keys, declared option sets, and confidence rules.
 func decodeSystemOneWireResponse(
 	provider Provider,
@@ -371,6 +370,15 @@ func normalizeMapKeyedAnswer(
 		rawScore, ok := fields["score"]
 		if !ok {
 			return Answer{}, protocolError(provider, displayName, "omitted score value")
+		}
+		// GLiDE's score is the winning level index. The canonical score is
+		// the probability-weighted average across the supplied levels.
+		if provider == ProviderFastino {
+			index, err := parseJSONInt(rawScore)
+			if err != nil || index < 0 || index >= len(q.Levels) {
+				return Answer{}, protocolError(provider, displayName, "returned an invalid winning level")
+			}
+			rawScore = fields["expected_level"]
 		}
 		scoreVal, err := parseJSONFloat(rawScore)
 		if err != nil || !validScore(&scoreVal, len(q.Levels)) {

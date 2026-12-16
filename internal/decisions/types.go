@@ -17,20 +17,20 @@ const (
 	ProviderOpenAI     Provider = "openai"
 	ProviderTypeSafe   Provider = "typesafe"
 	ProviderGemini     Provider = "gemini"
+	ProviderNVIDIA     Provider = "nvidia"
+	ProviderSubQ       Provider = "subq"
+	ProviderCeleris    Provider = "celeris"
+	ProviderFastino    Provider = "fastino"
 	ProviderOpenRouter Provider = "openrouter"
 	ProviderLiteLLM    Provider = "litellm"
-
-	DefaultProvider = ProviderOpenAI
 )
 
-// ProviderInfo describes a registered provider's defaults and credential contract.
+// ProviderInfo describes a registered provider's endpoint and credential contract.
 type ProviderInfo struct {
 	ID              Provider
 	DisplayName     string
-	DefaultModel    string
 	DefaultEndpoint string
 	APIKeyEnv       string
-	RequiresModel   bool
 	RequiresURL     bool
 }
 

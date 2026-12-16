@@ -81,7 +81,7 @@ func TestMixedQuestionsAcrossAllProviders(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 				t.Fatal(err)
 			}
-			if wire["model"] != OpenAIDefaultModel || wire["input"] != req.Input {
+			if wire["model"] != "gpt-6-luna" || wire["input"] != req.Input {
 				t.Errorf("unexpected wire top-level: %#v", wire)
 			}
 			questions := wire["questions"].([]any)
@@ -94,6 +94,7 @@ func TestMixedQuestionsAcrossAllProviders(t *testing.T) {
 
 		var eval Evaluator = Client{
 			Provider: ProviderOpenAI,
+			Model:    "gpt-6-luna",
 			APIKey:   "openai-test-key",
 			Endpoint: srv.URL + "/v1/decisions",
 		}
@@ -123,7 +124,7 @@ func TestMixedQuestionsAcrossAllProviders(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 				t.Fatal(err)
 			}
-			if wire.Model != TypeSafeDefaultModel || wire.State != tsReq.Input || len(wire.Questions) != 4 {
+			if wire.Model != "jev-latest" || wire.State != tsReq.Input || len(wire.Questions) != 4 {
 				t.Fatalf("unexpected TypeSafe wire request: %+v", wire)
 			}
 			var noulQ struct {
@@ -142,6 +143,7 @@ func TestMixedQuestionsAcrossAllProviders(t *testing.T) {
 
 		answers, err := (Client{
 			Provider: ProviderTypeSafe,
+			Model:    "jev-latest",
 			APIKey:   "typesafe-test-key",
 			Endpoint: srv.URL + "/v1/systemone",
 		}).Decide(context.Background(), tsReq)
@@ -173,7 +175,7 @@ func TestMixedQuestionsAcrossAllProviders(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 				t.Fatal(err)
 			}
-			if wire.Model != GeminiDefaultModel || wire.Input != gemReq.Input || len(wire.Questions) != 4 {
+			if wire.Model != "gemini-decision-2" || wire.Input != gemReq.Input || len(wire.Questions) != 4 {
 				t.Fatalf("unexpected Gemini wire request: %+v", wire)
 			}
 			var noulQ struct {
@@ -192,6 +194,7 @@ func TestMixedQuestionsAcrossAllProviders(t *testing.T) {
 
 		answers, err := (Client{
 			Provider: ProviderGemini,
+			Model:    "gemini-decision-2",
 			APIKey:   "gemini-test-key",
 			Endpoint: srv.URL + "/v1beta/decisions",
 		}).Decide(context.Background(), gemReq)
@@ -209,7 +212,7 @@ func TestMixedQuestionsAcrossAllProviders(t *testing.T) {
 			FalseDescription: "Cosmetic or question only",
 		}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/api/alpha/decisions" || r.Header.Get("Authorization") != "Bearer openrouter-test-key" {
+			if r.URL.Path != "/api/v1/decisions" || r.Header.Get("Authorization") != "Bearer openrouter-test-key" {
 				t.Errorf("unexpected OpenRouter request: %s auth=%q", r.URL.Path, r.Header.Get("Authorization"))
 			}
 			var wire struct {
@@ -220,16 +223,17 @@ func TestMixedQuestionsAcrossAllProviders(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 				t.Fatal(err)
 			}
-			if wire.Model != OpenRouterDefaultModel || wire.State != orReq.Input || len(wire.Questions) != 4 {
+			if wire.Model != "~typesafe/jev-latest" || wire.State != orReq.Input || len(wire.Questions) != 4 {
 				t.Fatalf("unexpected OpenRouter wire request: %+v", wire)
 			}
 			w.Write(fixture)
 		}))
 		defer srv.Close()
 
-		// Bare server URL normalizes to /api/alpha/decisions.
+		// A bare server URL normalizes to /api/v1/decisions.
 		answers, err := (Client{
 			Provider: ProviderOpenRouter,
+			Model:    "~typesafe/jev-latest",
 			APIKey:   "openrouter-test-key",
 			Endpoint: srv.URL,
 		}).Decide(context.Background(), orReq)
@@ -365,10 +369,10 @@ func TestSameCanonicalPredicateRequestAcrossNativeProviders(t *testing.T) {
 	defer geminiSrv.Close()
 
 	clients := []Client{
-		{Provider: ProviderOpenAI, APIKey: "k1", Endpoint: openAISrv.URL},
-		{Provider: ProviderTypeSafe, APIKey: "k2", Endpoint: typeSafeSrv.URL},
-		{Provider: ProviderGemini, APIKey: "k3", Endpoint: geminiSrv.URL},
-		{Provider: ProviderOpenRouter, APIKey: "k4", Endpoint: typeSafeSrv.URL + "/api/alpha/decisions"},
+		{Provider: ProviderOpenAI, Model: "gpt-6-luna", APIKey: "k1", Endpoint: openAISrv.URL},
+		{Provider: ProviderTypeSafe, Model: "jev-latest", APIKey: "k2", Endpoint: typeSafeSrv.URL},
+		{Provider: ProviderGemini, Model: "gemini-decision-2", APIKey: "k3", Endpoint: geminiSrv.URL},
+		{Provider: ProviderOpenRouter, Model: "~typesafe/jev-latest", APIKey: "k4", Endpoint: typeSafeSrv.URL + "/api/alpha/decisions"},
 	}
 	for _, client := range clients {
 		answers, err := client.Decide(context.Background(), req)
@@ -402,7 +406,7 @@ func TestOpenAIStringAndBoolDistinctInSameChoiceQuestion(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	answers, err := (Client{Provider: ProviderOpenAI, APIKey: "k", Endpoint: srv.URL}).Decide(context.Background(), req)
+	answers, err := (Client{Provider: ProviderOpenAI, Model: "gpt-6-luna", APIKey: "k", Endpoint: srv.URL}).Decide(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +450,7 @@ func TestUnsupportedCapabilitiesProduceExplicitErrors(t *testing.T) {
 		}
 	}
 	for _, p := range []Provider{ProviderTypeSafe, ProviderGemini, ProviderOpenRouter} {
-		if _, err := (Client{Provider: p}).Preview(critReq); err != nil {
+		if _, err := (Client{Provider: p, Model: "test-model"}).Preview(critReq); err != nil {
 			t.Fatalf("expected predicate criteria supported on %s, got %v", p, err)
 		}
 	}
@@ -461,7 +465,7 @@ func TestUnsupportedCapabilitiesProduceExplicitErrors(t *testing.T) {
 		Questions: []Question{{Type: QuestionScore, Name: "scale", Instructions: "Rate.", Levels: levels}},
 	}
 	for _, p := range []Provider{ProviderGemini, ProviderOpenRouter} {
-		if _, err := (Client{Provider: p}).Preview(scoreReq); err != nil {
+		if _, err := (Client{Provider: p, Model: "test-model"}).Preview(scoreReq); err != nil {
 			t.Fatalf("%s should allow 12 score levels: %v", p, err)
 		}
 	}
@@ -477,7 +481,7 @@ func TestUnsupportedCapabilitiesProduceExplicitErrors(t *testing.T) {
 		Input:     "evidence",
 		Questions: []Question{{Type: QuestionPredicate, Name: "bad.name", Instructions: "Check?"}},
 	}
-	if _, err := (Client{Provider: ProviderGemini}).Preview(badNameReq); !IsUnsupported(err) {
+	if _, err := (Client{Provider: ProviderGemini, Model: "gemini-decision-2"}).Preview(badNameReq); !IsUnsupported(err) {
 		t.Fatalf("expected Gemini key syntax UnsupportedError, got %v", err)
 	}
 }
@@ -508,7 +512,7 @@ func TestInvalidChoiceAndScoreResponsesRejected(t *testing.T) {
 		t.Run("openai_choice/"+name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) }))
 			defer srv.Close()
-			if _, err := (Client{Provider: ProviderOpenAI, APIKey: "k", Endpoint: srv.URL}).Decide(context.Background(), choiceReq); err == nil {
+			if _, err := (Client{Provider: ProviderOpenAI, Model: "gpt-6-luna", APIKey: "k", Endpoint: srv.URL}).Decide(context.Background(), choiceReq); err == nil {
 				t.Fatalf("accepted invalid choice response (%s)", name)
 			}
 		})
@@ -538,7 +542,7 @@ func TestInvalidChoiceAndScoreResponsesRejected(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) }))
 			defer srv.Close()
 			for _, p := range []Provider{ProviderTypeSafe, ProviderGemini} {
-				if _, err := (Client{Provider: p, APIKey: "k", Endpoint: srv.URL}).Decide(context.Background(), scoreReq); err == nil {
+				if _, err := (Client{Provider: p, Model: "test-model", APIKey: "k", Endpoint: srv.URL}).Decide(context.Background(), scoreReq); err == nil {
 					t.Fatalf("%s accepted invalid score response (%s)", p, name)
 				}
 			}
@@ -554,7 +558,7 @@ func TestGeminiSafetyBlockClassificationWithoutEchoingMessage(t *testing.T) {
 	defer srv.Close()
 
 	req, _ := BuildRequest("input", "", Checks{"safe": "Is it safe?"})
-	_, err := (Client{Provider: ProviderGemini, APIKey: "secret-gemini-key", Endpoint: srv.URL}).Decide(context.Background(), req)
+	_, err := (Client{Provider: ProviderGemini, Model: "gemini-decision-2", APIKey: "secret-gemini-key", Endpoint: srv.URL}).Decide(context.Background(), req)
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Kind != ErrSafetyBlocked || apiErr.SafetyCode != "prohibited_content" {
 		t.Fatalf("expected ErrSafetyBlocked with prohibited_content, got %#v (%v)", apiErr, err)
@@ -564,22 +568,78 @@ func TestGeminiSafetyBlockClassificationWithoutEchoingMessage(t *testing.T) {
 	}
 }
 
+// Nemotron's catalog entry advertises /api/v1/decisions with the same judgment
+// schema as the other OpenRouter models. This test uses synthetic answers and
+// does not call an inference endpoint.
+func TestOpenRouterNemotronJudgmentContract(t *testing.T) {
+	const model = "nvidia/nemotron-3.5-decision-8b"
+	req := mixedCanonicalRequest()
+	req.Model = model
+	req.Questions[0].Criteria = &PredicateCriteria{
+		TrueDescription:  "Confirmed regression",
+		FalseDescription: "Cosmetic or question only",
+	}
+	fixture := bytes.ReplaceAll(readFixture(t, "openrouter_mixed_response.json"), []byte("typesafe/jev-1.14-20261014"), []byte(model))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/decisions" || r.Header.Get("Authorization") != "Bearer test-key" || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("unexpected request: %s %s headers=%v", r.Method, r.URL.Path, r.Header)
+		}
+		var wire struct {
+			Model     string `json:"model"`
+			State     string `json:"state"`
+			Questions map[string]struct {
+				Type         string          `json:"type"`
+				Instructions string          `json:"instructions"`
+				Criteria     json.RawMessage `json:"criteria"`
+			} `json:"questions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
+			t.Error(err)
+			return
+		}
+		if wire.Model != model || wire.State != req.Input || len(wire.Questions) != len(req.Questions) {
+			t.Errorf("unexpected wire request: %+v", wire)
+		}
+		for name, want := range map[string]string{"is_breaking": "noul", "department": "choice", "needs_human": "choice", "severity": "score"} {
+			if q := wire.Questions[name]; q.Type != want || q.Instructions == "" || len(q.Criteria) == 0 {
+				t.Errorf("unexpected question %s: %+v", name, q)
+			}
+		}
+		var rubric []string
+		if err := json.Unmarshal(wire.Questions["severity"].Criteria, &rubric); err != nil || len(rubric) != 3 {
+			t.Errorf("invalid ordered rubric: %s", wire.Questions["severity"].Criteria)
+		}
+		w.Write(fixture)
+	}))
+	defer srv.Close()
+	response, err := (Client{Provider: ProviderOpenRouter, APIKey: "test-key", Endpoint: srv.URL + "/api/v1"}).Decide(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertMixedAnswers(t, response, ProviderOpenRouter, model, false, 1.1)
+}
+
 func TestOpenRouterEndpointNormalizationAndValidation(t *testing.T) {
 	cases := []struct {
 		in      string
 		want    string
 		wantErr bool
 	}{
-		{"", "https://openrouter.ai/api/alpha/decisions", false},
-		{"https://openrouter.ai", "https://openrouter.ai/api/alpha/decisions", false},
-		{"https://openrouter.ai/api/", "https://openrouter.ai/api/alpha/decisions", false},
+		{"", "https://openrouter.ai/api/v1/decisions", false},
+		{"https://openrouter.ai", "https://openrouter.ai/api/v1/decisions", false},
+		{"https://openrouter.ai/api/", "https://openrouter.ai/api/v1/decisions", false},
 		{"https://openrouter.ai/api/alpha/decisions", "https://openrouter.ai/api/alpha/decisions", false},
-		{"https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1/systemone", false},
+		{"https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1/decisions", false},
 		{"https://openrouter.ai/api/v1/systemone", "https://openrouter.ai/api/v1/systemone", false},
-		{"https://proxy.example.com/tenant%2Fname/api/", "https://proxy.example.com/tenant%2Fname/api/alpha/decisions", false},
+		{"https://proxy.example.com/tenant%2Fname/api/", "https://proxy.example.com/tenant%2Fname/api/v1/decisions", false},
 		{"https://proxy.example.com/tenant%2Fname/api/alpha/decisions", "https://proxy.example.com/tenant%2Fname/api/alpha/decisions", false},
-		{"https://proxy.example.com//tenant/api/", "https://proxy.example.com//tenant/api/alpha/decisions", false},
+		{"https://proxy.example.com//tenant/api/", "https://proxy.example.com//tenant/api/v1/decisions", false},
 		{"https://proxy.example.com//tenant/api/alpha/decisions", "https://proxy.example.com//tenant/api/alpha/decisions", false},
+		{"https://openrouter.ai/api/v1/decisions/", "https://openrouter.ai/api/v1/decisions", false},
+		{"https://proxy.example.com/tenant%2Fname/api/v1/", "https://proxy.example.com/tenant%2Fname/api/v1/decisions", false},
+		{"https://proxy.example.com/v1", "https://proxy.example.com/v1/systemone", false},
+		{"https://proxy.example.com/v1/systemone", "https://proxy.example.com/v1/systemone", false},
+		{"https://proxy.example.com/custom", "https://proxy.example.com/custom", false},
 		{"ftp://openrouter.ai", "", true},
 		{"https://user:secret@openrouter.ai/api/alpha/decisions", "", true},
 		{"https://openrouter.ai/api/alpha/decisions?key=secret", "", true},
@@ -648,7 +708,8 @@ func TestBoundedResponseHandlingAcrossProviders(t *testing.T) {
 	defer srv.Close()
 
 	req, _ := BuildRequest("input", "", Checks{"check": "Check?"})
-	for _, p := range []Provider{ProviderOpenAI, ProviderTypeSafe, ProviderGemini, ProviderOpenRouter, ProviderLiteLLM} {
+	for _, provider := range Providers() {
+		p := provider.ID
 		_, err := (Client{
 			Provider: p,
 			Model:    "test-model",
@@ -678,7 +739,8 @@ func TestTimeoutRedirectAndHTTPStatusesAcrossProviders(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			for _, p := range []Provider{ProviderOpenAI, ProviderTypeSafe, ProviderGemini, ProviderOpenRouter, ProviderLiteLLM} {
+			for _, provider := range Providers() {
+				p := provider.ID
 				calls = 0
 				_, err := (Client{
 					Provider: p,
@@ -709,7 +771,7 @@ func TestTimeoutRedirectAndHTTPStatusesAcrossProviders(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
 		defer cancel()
-		_, err := (Client{Provider: ProviderGemini, APIKey: "k", Endpoint: srv.URL}).Decide(ctx, req)
+		_, err := (Client{Provider: ProviderGemini, Model: "gemini-decision-2", APIKey: "k", Endpoint: srv.URL}).Decide(ctx, req)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("expected context.DeadlineExceeded, got %v", err)
 		}
@@ -725,10 +787,24 @@ func TestLiveSmokeOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	models := map[Provider]string{
+		ProviderOpenAI:     "gpt-6-luna",
+		ProviderTypeSafe:   "jev-latest",
+		ProviderGemini:     "gemini-decision-2",
+		ProviderNVIDIA:     "nvidia/nemotron-3.5-decision-8b",
+		ProviderSubQ:       "subq-snap-1.3",
+		ProviderCeleris:    "celeris-1.1-decision",
+		ProviderFastino:    "fastino/GLiDE",
+		ProviderOpenRouter: "~typesafe/jev-latest",
+	}
 	ran := 0
 	for _, info := range Providers() {
 		if info.RequiresURL {
 			continue
+		}
+		model, ok := models[info.ID]
+		if !ok {
+			t.Fatalf("missing live smoke model for %s", info.ID)
 		}
 		key := strings.TrimSpace(os.Getenv(info.APIKeyEnv))
 		if key == "" {
@@ -738,7 +814,7 @@ func TestLiveSmokeOptIn(t *testing.T) {
 		t.Run(string(info.ID), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			answers, err := (Client{Provider: info.ID, APIKey: key}).Decide(ctx, req)
+			answers, err := (Client{Provider: info.ID, Model: model, APIKey: key}).Decide(ctx, req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -749,5 +825,30 @@ func TestLiveSmokeOptIn(t *testing.T) {
 	}
 	if ran == 0 {
 		t.Skip("no provider API keys present in environment")
+	}
+}
+
+func TestGeminiDecision2FullProbabilityRange(t *testing.T) {
+	req, err := BuildRequest("Diff evidence", "gemini-decision-2", Checks{"a": "First check?", "b": "Second check?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body geminiWireRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "gemini-decision-2" || body.Questions["a"].Type != "noul" {
+			t.Errorf("wrong Gemini request: %+v %v", body, err)
+		}
+		io.WriteString(w, `{"answers":{"a":{"type":"noul","noul":0,"confidence":1},"b":{"type":"noul","noul":1,"confidence":1}}}`)
+	}))
+	defer srv.Close()
+	answers, err := (Client{Provider: ProviderGemini, APIKey: "test-key", Endpoint: srv.URL}).Decide(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]float64{"a": 0, "b": 1} {
+		got := answers[name]
+		if got.Probability == nil || *got.Probability != want || got.Confidence == nil || *got.Confidence != 1 {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }

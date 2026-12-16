@@ -1,16 +1,20 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"aid/internal/decisions"
 )
 
 func TestLayeringAndRelativePaths(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yml")
 	data := `version: 1
 global:
+  provider: openai
   model: gpt-6-luna
   timeout_seconds: 30
   output: auto
@@ -52,12 +56,20 @@ func TestDefaultConfigCompatibleWithNonDecisionTools(t *testing.T) {
 	if _, err := cfg.Resolve("discover"); err != nil {
 		t.Fatalf("Resolve(discover) rejected DefaultYAML: %v", err)
 	}
-	diffOpts, err := cfg.ResolveDecisions("diff", Overrides{})
-	if err != nil {
-		t.Fatalf("ResolveDecisions(diff): %v", err)
+	if cfg.Global.Provider != "" || cfg.Global.Model != "" {
+		t.Fatal("new configuration selected a Decisions route")
 	}
-	if diffOpts.Provider != "openai" || diffOpts.Model != "gpt-6-luna" {
-		t.Fatalf("unexpected default diff options: %+v", diffOpts)
+	if _, err := cfg.ResolveDecisions("diff", Overrides{}); !errors.Is(err, decisions.ErrSelectionRequired) {
+		t.Fatalf("missing provider/model should require selection: %v", err)
+	}
+	for _, p := range decisions.Providers() {
+		id := string(p.ID)
+		if _, err := cfg.ResolveDecisions("diff", Overrides{Provider: &id}); !errors.Is(err, decisions.ErrSelectionRequired) {
+			t.Errorf("provider %q selected a model implicitly: %v", id, err)
+		}
+	}
+	if _, err := cfg.Resolve("pr"); err != nil {
+		t.Fatalf("unconfigured AID.pr: %v", err)
 	}
 }
 
@@ -76,8 +88,13 @@ global:
   endpoint: https://api.openai.com/v1/decisions
   api_key_file: openai.key
 providers:
+  typesafe:
+    model: jev-latest
   gemini:
     api_key_file: gemini.key
+    model: gemini-decision-2
+  openrouter:
+    model: "~typesafe/jev-latest"
 `
 	if err := os.WriteFile(cfgPath, []byte(data), 0600); err != nil {
 		t.Fatal(err)
@@ -87,7 +104,7 @@ providers:
 		t.Fatal(err)
 	}
 
-	// 1. Default resolves to OpenAI with OpenAI's key file even if GEMINI_API_KEY is set.
+	// 1. The selected profile resolves to OpenAI with OpenAI's key file even if GEMINI_API_KEY is set.
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("GEMINI_API_KEY", "gemini-env-token")
 	t.Setenv("TYPESAFE_API_KEY", "")
@@ -117,13 +134,13 @@ providers:
 		t.Fatalf("typesafe accepted missing TYPESAFE_API_KEY when OPENAI_API_KEY was set: %v", err)
 	}
 
-	// 3. Switching --provider to gemini uses Gemini's default model/endpoint and providers.gemini.api_key_file.
+	// 3. Switching --provider to gemini uses Gemini's saved model and endpoint and providers.gemini.api_key_file.
 	gemProvider := "gemini"
 	gemOpts, err := cfg.ResolveDecisions("diff", Overrides{Provider: &gemProvider})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gemOpts.Provider != "gemini" || gemOpts.Model != "gemini-decision-1" || gemOpts.Endpoint != "https://generativelanguage.googleapis.com/v1beta/decisions" || gemOpts.APIKeyFile != geminiKey {
+	if gemOpts.Provider != "gemini" || gemOpts.Model != "gemini-decision-2" || gemOpts.Endpoint != "https://generativelanguage.googleapis.com/v1beta/decisions" || gemOpts.APIKeyFile != geminiKey {
 		t.Fatalf("unexpected Gemini opts: %+v", gemOpts)
 	}
 	// Environment variable GEMINI_API_KEY takes precedence over providers.gemini.api_key_file.
@@ -136,13 +153,13 @@ providers:
 	if err != nil || gotGemKey != "gemini-file-token" {
 		t.Fatalf("expected gemini-file-token, got %q (%v)", gotGemKey, err)
 	}
-	// 4. Switching --provider to openrouter uses OpenRouter's default model/endpoint and isolated OPENROUTER_API_KEY.
+	// 4. Switching --provider to openrouter uses OpenRouter's saved model and endpoint and isolated OPENROUTER_API_KEY.
 	orProvider := "openrouter"
 	orOpts, err := cfg.ResolveDecisions("diff", Overrides{Provider: &orProvider})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if orOpts.Provider != "openrouter" || orOpts.Model != "~typesafe/jev-latest" || orOpts.Endpoint != "https://openrouter.ai/api/alpha/decisions" || orOpts.APIKeyFile != "" {
+	if orOpts.Provider != "openrouter" || orOpts.Model != "~typesafe/jev-latest" || orOpts.Endpoint != "https://openrouter.ai/api/v1/decisions" || orOpts.APIKeyFile != "" {
 		t.Fatalf("unexpected OpenRouter opts: %+v", orOpts)
 	}
 	t.Setenv("OPENROUTER_API_KEY", "")
@@ -159,6 +176,8 @@ providers:
 	clearCfgPath := filepath.Join(dir, "clear-key.yml")
 	clearData := `version: 1
 global:
+  provider: openai
+  model: gpt-6-luna
   api_key_file: openai.key
 tools:
   diff:
@@ -188,6 +207,7 @@ tools:
 	nonOpenAIData := `version: 1
 global:
   provider: gemini
+  model: gemini-decision-2
   api_key_file: openai.key
 `
 	if err := os.WriteFile(nonOpenAICfgPath, []byte(nonOpenAIData), 0600); err != nil {
@@ -236,17 +256,17 @@ func TestKeyPrecedenceAndRedaction(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key")
 	os.WriteFile(path, []byte("file-key\n"), 0600)
 	t.Setenv("OPENAI_API_KEY", "env-key")
-	key, err := APIKey(Options{APIKeyFile: path})
+	key, err := APIKey(Options{Provider: "openai", APIKeyFile: path})
 	if err != nil || key != "env-key" {
 		t.Fatalf("%q %v", key, err)
 	}
 	t.Setenv("OPENAI_API_KEY", "")
-	key, err = APIKey(Options{APIKeyFile: path})
+	key, err = APIKey(Options{Provider: "openai", APIKeyFile: path})
 	if err != nil || key != "file-key" {
 		t.Fatalf("%q %v", key, err)
 	}
 	os.WriteFile(path, []byte("private\nsecret"), 0600)
-	_, err = APIKey(Options{APIKeyFile: path})
+	_, err = APIKey(Options{Provider: "openai", APIKeyFile: path})
 	if err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatalf("unsafe error %v", err)
 	}

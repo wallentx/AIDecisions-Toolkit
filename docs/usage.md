@@ -4,23 +4,64 @@ Configuration lives at `${XDG_CONFIG_HOME:-~/.config}/AID/config.yml`. AID also
 accepts `AID_CONFIG` or `--config PATH`. Initialization creates a default file
 if none exists, and existing configuration files are preserved.
 
+## Choosing a provider
+
+A fresh installation has no Decisions provider or model selected. Run `AID -c`
+or `AID --config` in a terminal. Enter a provider number or ID, then pick
+a listed model or enter a custom ID. Enter keeps a previously saved selection.
+The menu works offline. If either setting is missing, `AID.diff` exits 2
+with setup instructions before reading the diff, credentials, or network.
+Commands that only collect evidence, such as `AID.pr`, work without a model.
+
+- The `p` and `m` keys change the provider and model. Switching providers loads
+  that provider's saved profile. Save edits with `s` before switching.
+- The `e` key edits the endpoint. The `k` key sets a key-file path, such as
+  `~/keys/nvidia`. Relative paths use the config directory. Enter `-` to
+  reset an endpoint or clear a key-file path.
+- The `t` and `o` keys edit the suite timeout and output format.
+- If `tools.diff` has its own routing settings, the menu preserves them by
+  default. When a provider switch would reassign a tool-specific model,
+  endpoint, or key file, the editor pins the tool to its previous provider.
+  Press `d` to remove the tool's provider, model, endpoint and key-file
+  overrides on save. Other tool settings keep their values.
+- Enter `s` to save or `q` to cancel. The editor writes a private file and
+  checks for changes made since the menu opened. It accepts regular YAML
+  files with plain mappings. Edit files with aliases or merges directly.
+
+`AID -c --config PATH` edits a specific file. The existing `--config PATH`
+option still selects a file before or after another launcher action.
+The editor saves `global.provider` and the selected model under
+`providers.<id>.model`. When you switch providers, it moves legacy global
+model and endpoint settings to the previous provider's profile if needed.
+
+```sh
+AID -c
+AID.diff --example --dry-run
+```
+
+The preview uses the same routing and question encoding as live requests.
+The example below selects Gemini Decision 2 and saves other models for use
+with `--provider`.
+
 ```yaml
 version: 1
 global:
-  provider: openai
-  api_key_file: "~/.ssh/tokens/openai"
-  model: gpt-6-luna
+  provider: gemini
   timeout_seconds: 30
   output: auto
 providers:
   openai:
+    model: gpt-6-luna
     api_key_file: "~/.ssh/tokens/openai"
   typesafe:
     api_key_file: "~/.ssh/tokens/typesafe"
     model: jev-latest
   gemini:
     api_key_file: "~/.ssh/tokens/gemini"
-    model: gemini-decision-1
+    model: gemini-decision-2
+  nvidia:
+    api_key_file: "~/.ssh/tokens/nvidia"
+    model: nvidia/nemotron-3.5-decision-8b
   openrouter:
     api_key_file: "~/.ssh/tokens/openrouter"
     model: "~typesafe/jev-latest"
@@ -42,25 +83,46 @@ Provider-specific environment variables take precedence over key files.
 
 ## Supported Decisions providers
 
-`AID` integrates natively with OpenAI, TypeSafe Jev, Google Gemini, and
-OpenRouter over Go's standard `net/http` client, so compiled binaries need no
-Python, Node.js, or external proxy process. An optional `litellm` adapter
-targets externally managed LiteLLM gateways for self-hosted or enterprise-routed
-decision models.
+The Go client supports text input with predicate, choice, and score
+questions. OpenRouter provides a shared endpoint for multiple models.
+LiteLLM uses your gateway's endpoint and deployment name.
 
-| Provider ID | Native / Gateway | Default model | Default endpoint | Auth header & environment variable |
+| Provider ID | Native / Gateway | Example model ID | Default endpoint | Auth header & environment variable |
 | --- | --- | --- | --- | --- |
-| `openai` (default) | Native | `gpt-6-luna` | `https://api.openai.com/v1/decisions` | `Authorization: Bearer` via `OPENAI_API_KEY` |
+| `openai` | Native | `gpt-6-luna` | `https://api.openai.com/v1/decisions` | `Authorization: Bearer` via `OPENAI_API_KEY` |
 | `typesafe` | Native (System One) | `jev-latest` | `https://api.typesafe.ai/v1/systemone` | `Authorization: Bearer` via `TYPESAFE_API_KEY` |
-| `gemini` | Native (`v1beta`) | `gemini-decision-1` | `https://generativelanguage.googleapis.com/v1beta/decisions` | `x-goog-api-key` via `GEMINI_API_KEY` |
-| `openrouter` | Native (multi-model) | `~typesafe/jev-latest` | `https://openrouter.ai/api/alpha/decisions` | `Authorization: Bearer` via `OPENROUTER_API_KEY` |
+| `gemini` | Native (`v1beta`) | `gemini-decision-2` | `https://generativelanguage.googleapis.com/v1beta/decisions` | `x-goog-api-key` via `GEMINI_API_KEY` |
+| [`nvidia`](https://build.nvidia.com/nvidia/nemotron-3.5-decision-8b/apireference) | Native (System One) | `nvidia/nemotron-3.5-decision-8b` | `https://integrate.api.nvidia.com/v1/systemone` | `Authorization: Bearer` via `NVIDIA_API_KEY` |
+| [`subq`](https://docs.subq.ai/endpoints/decisions-api/) | Native (System One) | `subq-snap-1.3` | `https://api.subq.ai/v1/systemone` | `Authorization: Bearer` via `SUBQ_API_KEY` |
+| [`celeris`](https://docs.celeris.ai/decisions) | Native (System One) | `celeris-1.1-decision` | `https://inference.celeris.ai/celeris-1-decision/v1/systemone` | `Authorization: Bearer` via `CELERIS_API_KEY` |
+| [`fastino`](https://docs.fastino.ai/quickstart) | Native (System One) | `fastino/GLiDE` | `https://api.fastino.ai/v1/systemone` | `X-API-Key` via `FASTINO_API_KEY` |
+| `openrouter` | Native (multi-model) | `~typesafe/jev-latest` | `https://openrouter.ai/api/v1/decisions` | `Authorization: Bearer` via `OPENROUTER_API_KEY` |
 | `litellm` | Optional gateway | Explicit required | Explicit required (`/v1/decisions` default path, `/v1/systemone` supported) | `Authorization: Bearer` via `LITELLM_API_KEY` |
+
+[Gemini Decision 2](https://aistudio.google.com/docs/decisions-api#calibration-migration)
+uses the Gemini endpoint above. The menu offers both `gemini-decision-2` and
+`gemini-decision-1`. Decision 2
+can return probabilities of 0 and 1 and uses a different score-confidence
+calculation. Recheck application thresholds on labeled examples when switching.
+
+[NVIDIA's hosted service](https://build.nvidia.com/nvidia/nemotron-3.5-decision-8b/modelcard)
+requires preview access. The OpenRouter menu also includes
+`nvidia/nemotron-3.5-decision-8b`, its `:free` variant and
+`google/gemini-decision-2`. These routes use `OPENROUTER_API_KEY`.
+
+The menu includes selected [OpenRouter catalog](https://openrouter.ai/api/v1/models?output_modalities=decisions)
+IDs for Bison, Elephant, Clef, Clef Omni, Liquid, Microsoft, Drex Max,
+Luna, Decider, Decider Flash, and Jev. You can enter other compatible IDs.
+Model availability depends on the service and account. The default
+[OpenRouter v1 route](https://openrouter.ai/blog/announcements/decisions-api-v1/)
+accepts the existing question format. Explicit `/api/alpha/decisions` and
+`/v1/systemone` endpoints keep their paths.
 
 ### Precedence and credential isolation
 
-Provider selection is always explicit or resolved from configuration (`openai`
-when omitted); the toolkit never guesses a provider from whichever API key
-environment variable happens to be set.
+A provider and model must come from configuration or explicit flags. A key
+alone cannot select a provider. A one-off `--provider` uses the matching
+profile's saved model when available. Otherwise also pass `--model`.
 
 For the resolved provider `P`, `model` and `endpoint` resolve in order:
 
@@ -68,12 +130,12 @@ For the resolved provider `P`, `model` and `endpoint` resolve in order:
 2. `tools.<tool>` (`model`, `endpoint`), when `tools.<tool>` targets `P`
 3. `providers.<P>` (`model`, `endpoint`)
 4. `global` (`model`, `endpoint`), when `global` targets `P`
-5. Built-in provider defaults (`gpt-6-luna`, `jev-latest`, `gemini-decision-1`, `~typesafe/jev-latest`)
+5. The provider endpoint from the table above applies only to the endpoint.
 
 Switching `--provider` on the command line or under `tools.diff.provider`
 automatically drops un-overridden `global` model, endpoint, and `api_key_file`
 values bound to another provider. `OPENAI_API_KEY` and `global.api_key_file`
-never leak to `typesafe`, `gemini`, `openrouter`, or `litellm`. Relative paths in YAML
+apply only to OpenAI. Relative paths in YAML
 resolve relative to `config.yml`, and `~/` expands to the user home directory.
 
 ## Equivalent AID.diff invocations
@@ -81,8 +143,9 @@ resolve relative to `config.yml`, and `~/` expands to the user home directory.
 ```sh
 AID.diff --provider openai --model gpt-6-luna --staged
 AID.diff --provider typesafe --model jev-latest --staged
-AID.diff --provider gemini --model gemini-decision-1 --staged
-AID.diff --provider openrouter --model google/gemini-decision-1 --staged
+AID.diff --provider gemini --model gemini-decision-2 --staged
+AID.diff --provider nvidia --model nvidia/nemotron-3.5-decision-8b --staged
+AID.diff --provider openrouter --model google/gemini-decision-2 --staged
 AID.diff --provider litellm --model jev --endpoint http://127.0.0.1:4000 --staged
 ```
 
@@ -91,13 +154,14 @@ Pass `--dry-run` to any command above to inspect the resolved `provider`,
 credentials or making network calls:
 
 ```sh
-AID.diff --provider gemini --example --dry-run
+AID.diff --provider gemini --model gemini-decision-2 --example --dry-run
+AID.diff --provider nvidia --model nvidia/nemotron-3.5-decision-8b --example --dry-run
 ```
 
 ## Canonical question types and Go usage
 
 The `internal/decisions` package exposes a canonical `Evaluator` interface
-supporting three question types across all five adapters:
+supporting three question types across all providers:
 
 1. `predicate` (alias `noul`): Estimates a yes/no probability in `[0, 1]`. TypeSafe and Gemini adapters translate `predicate` to wire `noul` (`criteria: {true, false}` on TypeSafe; `criteria: {true_description, false_description}` on Gemini) and normalize responses back to `type: "predicate"` with `probability`.
 2. `choice`: Selects from 2 to 255 typed `ChoiceOption` values (`StringChoice` or `BoolChoice`), returning the selected `choice`, ordered `choice_probabilities`, and `confidence`. Boolean choices preserve their `bool` type across all providers.
@@ -109,7 +173,7 @@ and Gemini and normalizes into the same `Answer` shape:
 ```go
 req, err := decisions.BuildRequest(
 	diffText,
-	"", // Uses each provider's default model (gpt-6-luna, jev-latest, gemini-decision-1)
+	"", // Each client below specifies its model.
 	decisions.Checks{"changes_behavior": "Does this diff change observable runtime behavior?"},
 )
 if err != nil {
@@ -117,9 +181,9 @@ if err != nil {
 }
 
 for _, client := range []decisions.Client{
-	{Provider: decisions.ProviderOpenAI, APIKey: os.Getenv("OPENAI_API_KEY")},
-	{Provider: decisions.ProviderTypeSafe, APIKey: os.Getenv("TYPESAFE_API_KEY")},
-	{Provider: decisions.ProviderGemini, APIKey: os.Getenv("GEMINI_API_KEY")},
+	{Provider: decisions.ProviderOpenAI, Model: "gpt-6-luna", APIKey: os.Getenv("OPENAI_API_KEY")},
+	{Provider: decisions.ProviderTypeSafe, Model: "jev-latest", APIKey: os.Getenv("TYPESAFE_API_KEY")},
+	{Provider: decisions.ProviderGemini, Model: "gemini-decision-2", APIKey: os.Getenv("GEMINI_API_KEY")},
 } {
 	answers, err := client.Decide(ctx, req)
 	if err != nil {
@@ -133,7 +197,7 @@ for _, client := range []decisions.Client{
 
 | Capability | OpenAI (`openai`) | TypeSafe Jev (`typesafe`) | Google Gemini (`gemini`) | OpenRouter (`openrouter`) | LiteLLM (`litellm`) |
 | --- | --- | --- | --- | --- | --- |
-| Wire protocol | `POST /v1/decisions` | `POST /v1/systemone` | `POST /v1beta/decisions` | `POST /api/alpha/decisions` (or `/api/v1/systemone`) | `POST /v1/decisions` (or `/v1/systemone`) |
+| Wire protocol | `POST /v1/decisions` | `POST /v1/systemone` | `POST /v1beta/decisions` | `POST /api/v1/decisions` (or `/api/v1/systemone`) | `POST /v1/decisions` (or `/v1/systemone`) |
 | `predicate` / `noul` | Yes (`predicate`) | Yes (`noul`) | Yes (`noul`) | Yes (`noul`) | Yes |
 | Predicate `criteria` (`true`/`false` descriptions) | Unsupported (explicit error) | Yes (`true`, `false`) | Yes (`true_description`, `false_description`) | Yes (`true`, `false`) | `/v1/systemone` only; rejected on `/v1/decisions` |
 | Predicate `confidence` in response | Omitted (`nil`) | Omitted (`nil`) | Returned (`[0, 1]`) | Preserved when returned by routed model | Omitted on `/v1/decisions` |
@@ -143,10 +207,21 @@ for _, client := range []decisions.Client{
 | Refusal / safety representation | Per-question `type: "refusal"` (exit `3` in `AID.diff`) | No per-question refusal type | Request-level HTTP `400` safety code (`ErrSafetyBlocked`) | Preserves `type: "refusal"` when returned | Per-question `type: "refusal"` on `/v1/decisions` |
 | Response `model` echo | Returned | Returned (resolved version, e.g. `jev-1.14.0`) | Omitted by API | Returned (resolved model ID) | Returned |
 
+NVIDIA, SubQ, Celeris, and Fastino use the same named question and answer
+maps as TypeSafe. AID accepts 2 to 255 choices. Each service can impose a
+smaller request limit based on context length.
+
+| Provider | Maximum questions | Maximum score levels | Details |
+| --- | ---: | ---: | --- |
+| NVIDIA | 512 | 255 | The adapter preserves optional predicate confidence. |
+| SubQ | 256 | 10 | Question names have a 100-character limit. |
+| Celeris | 512 | 64 | The encoded body may be at most 8 MiB. |
+| Fastino | Context dependent | 255 | The adapter uses [`expected_level`](https://docs.fastino.ai/concepts/glide-score) for the weighted score. The `fastino/GLiDE` alias follows Fastino's serving version. |
+
 The current implementation enforces three scope and verification boundaries:
 
 - Multimodal inputs (images, audio, video, PDFs), conversation-item arrays, and experimental `box` questions are outside the current canonical v1 scope and return explicit `UnsupportedError` errors rather than dropping fields.
-- Automated tests validate all five protocols offline against documented wire schemas using `httptest`; live provider calls are gated behind `AID_LIVE_DECISIONS_TEST=1` and were not executed in automated builds.
+- Automated tests validate the adapters offline against documented wire schemas using `httptest`; live provider calls are gated behind `AID_LIVE_DECISIONS_TEST=1` and were not executed in automated builds.
 - No automatic retries or cross-provider fallbacks occur; HTTP redirects are refused so credentials never cross host boundaries.
 
 ## Diff checks and exit codes
