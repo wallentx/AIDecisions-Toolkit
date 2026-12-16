@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	OpenAIDefaultModel   = "gpt-6-luna"
 	OpenAIEndpoint       = "https://api.openai.com/v1/decisions"
 	openAIDisplayName    = "OpenAI Decisions API"
 	openAIMaxQuestions   = 400
@@ -42,30 +41,12 @@ type openAIWireLevel struct {
 	Description string `json:"description,omitempty"`
 }
 
-func (openAIAdapter) resolveTarget(model, endpoint string) (string, string, error) {
-	resolvedModel := strings.TrimSpace(model)
-	if resolvedModel == "" {
-		resolvedModel = OpenAIDefaultModel
-	}
-	resolvedEndpoint := strings.TrimSpace(endpoint)
-	if resolvedEndpoint == "" {
-		resolvedEndpoint = OpenAIEndpoint
-	}
-	if _, err := ValidateEndpoint(resolvedEndpoint); err != nil {
-		return "", "", err
-	}
-	return resolvedModel, resolvedEndpoint, nil
-}
-
-func (a openAIAdapter) preview(req Request, defaultModel, endpoint string) (Preview, error) {
-	if err := ValidateRequest(req); err != nil {
+func (a openAIAdapter) preview(req Request, clientModel, endpoint string) (Preview, error) {
+	model, err := requestModel(req, clientModel)
+	if err != nil {
 		return Preview{}, err
 	}
-	reqModel := req.Model
-	if strings.TrimSpace(reqModel) == "" {
-		reqModel = defaultModel
-	}
-	model, targetURL, err := a.resolveTarget(reqModel, endpoint)
+	targetURL, err := nativeEndpoint(endpoint, OpenAIEndpoint)
 	if err != nil {
 		return Preview{}, err
 	}

@@ -32,6 +32,7 @@ Usage: AID ACTION [options]
   -b, --build    Print the agent-driven new-tool intake template
   -v, --version Show suite and individual executable versions
   -l, --list    List tools and their descriptions
+  -c, --config  Choose a Decisions provider and model, and edit suite defaults
   -i, --init    Install/manage agent skills and MCP in a provider picker
   -u, --update  Fetch the latest GitHub release and build it locally
       --mcp     Serve tool collectors to an MCP client over stdio
@@ -39,7 +40,8 @@ Usage: AID ACTION [options]
 
 Use --json with --list/--version for structured output.
 Use AID --init --help or AID --update --help for action options.
-Config: ~/.config/AID/config.yml (AID_CONFIG or --config PATH overrides).
+Config: ${XDG_CONFIG_HOME:-~/.config}/AID/config.yml
+Use AID_CONFIG or --config PATH to select a file, e.g. AID -c --config PATH.
 To compile this checkout: go run ./cmd/aid-build
 `
 
@@ -51,12 +53,17 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	if args[0] == "__replace" {
 		return update.RunReplace(args[1:], stdout, stderr)
 	}
+	// Only a standalone --config is an action. Preserve --config PATH
+	// before and after existing actions.
+	if args[0] == "--config" && (len(args) == 1 || args[1] == "--help" || args[1] == "-h") {
+		return configure("", args[1:], stdin, stdout, stderr)
+	}
 	// --config can appear before or after the action, including updater options.
 	configPath := ""
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--config" {
-			if i+1 == len(args) {
+			if i+1 == len(args) || args[i+1] == "" {
 				fmt.Fprintln(stderr, "error: --config needs a path")
 				return 2
 			}
@@ -66,6 +73,10 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		}
 		if strings.HasPrefix(args[i], "--config=") {
 			configPath = strings.TrimPrefix(args[i], "--config=")
+			if configPath == "" {
+				fmt.Fprintln(stderr, "error: --config needs a path")
+				return 2
+			}
 			continue
 		}
 		rest = append(rest, args[i])
@@ -76,6 +87,8 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	}
 	action, actionArgs := rest[0], rest[1:]
 	switch action {
+	case "-c":
+		return configure(configPath, actionArgs, stdin, stdout, stderr)
 	case "-h", "--help":
 		fmt.Fprint(stdout, help)
 		return 0

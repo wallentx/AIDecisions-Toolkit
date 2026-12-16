@@ -1,12 +1,11 @@
 version: 1
 
 global:
-  provider: openai
-  # Provider env vars (OPENAI_API_KEY, TYPESAFE_API_KEY, GEMINI_API_KEY,
-  # OPENROUTER_API_KEY, LITELLM_API_KEY) take precedence over key files.
+  # Run AID -c to select a Decisions provider and model.
+  provider: ""
+  # Each provider uses its own environment variable before checking key files.
   # Store a file path here, never a key.
   api_key_file: ""
-  model: gpt-6-luna
   timeout_seconds: 30
   output: auto  # JSON for agents/pipes, readable text in a terminal
 
@@ -16,6 +15,14 @@ providers:
   typesafe:
     api_key_file: ""
   gemini:
+    api_key_file: ""
+  nvidia:
+    api_key_file: ""
+  subq:
+    api_key_file: ""
+  celeris:
+    api_key_file: ""
+  fastino:
     api_key_file: ""
   openrouter:
     api_key_file: ""

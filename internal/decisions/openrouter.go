@@ -6,16 +6,16 @@ import (
 )
 
 const (
-	OpenRouterDefaultModel = "~typesafe/jev-latest"
-	OpenRouterEndpoint     = "https://openrouter.ai/api/alpha/decisions"
-	openRouterDisplayName  = "OpenRouter Decisions API"
+	OpenRouterEndpoint    = "https://openrouter.ai/api/v1/decisions"
+	openRouterDisplayName = "OpenRouter Decisions API"
 )
 
 type openRouterAdapter struct{}
 
 // ResolveOpenRouterEndpoint validates an OpenRouter Decisions URL, defaulting to
-// https://openrouter.ai/api/alpha/decisions and normalizing bare /api or /v1 base URLs
-// while preserving explicit /api/alpha/decisions or /api/v1/systemone paths.
+// https://openrouter.ai/api/v1/decisions and normalizing bare hosts, /api, and
+// /api/v1 base URLs. Explicit endpoint paths are preserved, and custom /v1 bases
+// retain their /systemone gateway routing.
 func ResolveOpenRouterEndpoint(rawURL string) (string, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
@@ -29,9 +29,11 @@ func ResolveOpenRouterEndpoint(rawURL string) (string, error) {
 	var targetEscaped string
 	switch {
 	case cleanEscaped == "":
-		targetEscaped = "/api/alpha/decisions"
+		targetEscaped = "/api/v1/decisions"
 	case cleanEscaped == "/api" || strings.HasSuffix(cleanEscaped, "/api"):
-		targetEscaped = cleanEscaped + "/alpha/decisions"
+		targetEscaped = cleanEscaped + "/v1/decisions"
+	case cleanEscaped == "/api/v1" || strings.HasSuffix(cleanEscaped, "/api/v1"):
+		targetEscaped = cleanEscaped + "/decisions"
 	case cleanEscaped == "/v1" || strings.HasSuffix(cleanEscaped, "/v1"):
 		targetEscaped = cleanEscaped + "/systemone"
 	default:
@@ -43,27 +45,12 @@ func ResolveOpenRouterEndpoint(rawURL string) (string, error) {
 	return parsed.String(), nil
 }
 
-func (openRouterAdapter) resolveTarget(model, endpoint string) (string, string, error) {
-	resolvedModel := strings.TrimSpace(model)
-	if resolvedModel == "" {
-		resolvedModel = OpenRouterDefaultModel
-	}
-	resolvedEndpoint, err := ResolveOpenRouterEndpoint(endpoint)
+func (a openRouterAdapter) preview(req Request, clientModel, endpoint string) (Preview, error) {
+	model, err := requestModel(req, clientModel)
 	if err != nil {
-		return "", "", err
-	}
-	return resolvedModel, resolvedEndpoint, nil
-}
-
-func (a openRouterAdapter) preview(req Request, defaultModel, endpoint string) (Preview, error) {
-	if err := ValidateRequest(req); err != nil {
 		return Preview{}, err
 	}
-	reqModel := req.Model
-	if strings.TrimSpace(reqModel) == "" {
-		reqModel = defaultModel
-	}
-	model, targetURL, err := a.resolveTarget(reqModel, endpoint)
+	targetURL, err := ResolveOpenRouterEndpoint(endpoint)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -80,14 +67,11 @@ func (a openRouterAdapter) preview(req Request, defaultModel, endpoint string) (
 }
 
 func (a openRouterAdapter) decide(ctx context.Context, c Client, req Request) (Response, error) {
-	if err := ValidateRequest(req); err != nil {
+	model, err := requestModel(req, c.Model)
+	if err != nil {
 		return Response{}, err
 	}
-	reqModel := req.Model
-	if strings.TrimSpace(reqModel) == "" {
-		reqModel = c.Model
-	}
-	model, targetURL, err := a.resolveTarget(reqModel, c.Endpoint)
+	targetURL, err := ResolveOpenRouterEndpoint(c.Endpoint)
 	if err != nil {
 		return Response{}, err
 	}

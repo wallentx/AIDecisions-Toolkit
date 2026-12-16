@@ -7,9 +7,9 @@
 </picture>
 
 `AIDecisions-Toolkit` (`AID`) gives coding agents compiled Go tools and
-single-pass Decisions API checks (across OpenAI, Google Gemini, TypeSafe Jev,
-OpenRouter, and LiteLLM) that return bounded JSON and calibrated probabilities
-in one call. Every command runs directly in a terminal, and `AID --init`
+Decisions API checks that return structured probabilities. The suite supports
+OpenAI, Google Gemini, NVIDIA, TypeSafe, SubQ, Celeris, Fastino, OpenRouter,
+and LiteLLM. Every command runs directly in a terminal, and `AID --init`
 installs matching `SKILL.md` skills and registers the `aid` stdio MCP server
 (`AID --mcp`) in Codex, Claude Code, Cursor, Gemini CLI, Antigravity, OpenCode,
 and GitHub Copilot so your agents already know when and how to invoke each tool
@@ -51,7 +51,7 @@ Run these commands from the `AIDecisions-Toolkit` directory to build into
 ```sh
 go run ./cmd/aid-build
 ./dist/AID --list
-./dist/AID.diff --example --dry-run
+./dist/AID.diff --example --dry-run --provider gemini --model gemini-decision-2
 ```
 
 Use a currently supported Go toolchain (language minimum: Go 1.26). Each device
@@ -69,6 +69,7 @@ directory to `PATH`, or build directly into your binary directory with
 
 | Command | Result |
 | --- | --- |
+| `AID -c`, `AID --config` | The interactive menu selects the Decisions provider, model, endpoint, key-file path, timeout, and output format. |
 | `AID -i`, `AID --init` | Open the interactive picker to install or update agent skills and MCP configuration |
 | `AID --mcp` | Serve cached tool collectors and `pr_delta` to an MCP client over stdio ([docs/mcp.md](docs/mcp.md)) |
 | `AID -l`, `AID --list` | List tools and descriptions |
@@ -84,30 +85,32 @@ whereas `go run ./cmd/aid-build` compiles the source tree. `--list` and
 
 ## Use AID.diff
 
+Before the first assessment, run `AID -c` to choose a provider and model.
+You can select `gemini` and
+`gemini-decision-2`, choose `nvidia` and `nvidia/nemotron-3.5-decision-8b`, or browse
+model IDs under `openrouter`. Enter `s` to save the settings in
+`${XDG_CONFIG_HOME:-~/.config}/AID/config.yml`. Run `AID.diff --example --dry-run`
+to check the selected endpoint and model locally before sending a diff.
+
 ```sh
 AID.diff --example --dry-run
 AID.diff --provider openai --model gpt-6-luna --staged
 AID.diff --provider typesafe --model jev-latest --staged
-AID.diff --provider gemini --model gemini-decision-1 --staged
+AID.diff --provider gemini --model gemini-decision-2 --staged
+AID.diff --provider nvidia --model nvidia/nemotron-3.5-decision-8b --staged
 AID.diff --provider openrouter --model ~typesafe/jev-latest --staged
 AID.diff --provider litellm --model jev --endpoint http://127.0.0.1:4000 --staged
 git diff --no-ext-diff --no-textconv | AID.diff
 AID.diff --diff change.diff --context 'Public REST API'
 ```
 
-`AID.diff` calls native Decisions APIs directly in Go (`openai` by default,
-`typesafe` for TypeSafe Jev System One, `gemini` for Google Gemini Decisions,
-and `openrouter` for OpenRouter's multi-model Decisions API), with optional
-`litellm` gateway support and zero Python, Node.js, or proxy dependencies
-required for direct providers. Set `OPENAI_API_KEY`, `TYPESAFE_API_KEY`,
-`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `LITELLM_API_KEY`, or configure
-isolated key-file paths under `providers.<provider>.api_key_file` in
-`~/.config/AID/config.yml` (existing `global.api_key_file` configurations
-continue to work for `openai` without leaking to other providers). Dry runs
-inspect the resolved provider, endpoint, model, and translated wire payload
-locally without credentials or network calls. Results default to JSON for
-agents/pipes and a table in a terminal. See
-[Decisions providers and configuration](docs/usage.md).
+The suite starts with no Decisions provider or model selected. You can also
+pass `--provider` and `--model` for a single request. The other tools work
+without a model. For live requests, set the environment
+variable named in the menu or use `k` to specify the path to a key file.
+The environment variable takes precedence. The CLI prints JSON for pipes
+and a table in a terminal. The [provider guide](docs/usage.md) describes
+the available models, API access, and configuration overrides.
 
 ## Collect pull-request and review-queue evidence
 
