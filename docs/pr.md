@@ -1,6 +1,6 @@
 # Collect GitHub pull-request evidence
 
-`AID.pr` gathers a bounded, read-only GitHub pull-request snapshot for an agent to review. It uses the authentication already configured for `gh`; it has no API-key setting, makes no model calls, and never posts, resolves, approves, or changes a pull request.
+`AID.pr` gathers a bounded, read-only GitHub pull-request snapshot for an agent to review. It uses existing `gh` authentication. The optional `--assess` mode asks the configured Decisions provider to classify feedback. All GitHub operations are read-only.
 
 ```sh
 AID.pr --repo OWNER/REPO --pr 42 --json
@@ -16,6 +16,85 @@ AID.pr https://github.example/acme/service/pull/19 --hostname github.example
 ```
 
 `--dry-run` validates and previews the request without requiring `gh` or making an API call. The default output is JSON when stdout is piped and readable text on a terminal. Select a format explicitly with `--json` or `--text`.
+
+## Who needs to act next
+
+```sh
+AID.pr --repo OWNER/REPO --pr 42 --assess --text
+AID.pr --repo OWNER/REPO --pr 42 --assess --json | jq '.assessment'
+AID.pr --repo OWNER/REPO --pr 42 --assess --dry-run
+```
+
+Select a model with `AID -c` or pass `--provider` and `--model` with
+`--assess`. The dry run previews the route and data scope locally. Ordinary
+collection needs only `gh`.
+
+The assessment lists every party with outstanding work in `waiting_on`.
+For example, a PR can need both an author response and a pending team review.
+The `actions` list groups tasks by owner. Each row in `items` identifies a
+thread, review or ordinary PR comment by ID and URL when available. The
+`classification` and `probability` describe the model's chosen category.
+A single review body receives one category, so check its text for additional
+requests. GitHub's formal `review_decision` is independent of that judgment.
+
+| Owner | Evidence and suggested action |
+| --- | --- |
+| `author` | The author can address requested changes, answer feedback, investigate failed checks, resolve conflicts or prepare a draft. |
+| `reviewer` | A person or team has a pending request, or a response needs a reviewer's attention. |
+| `maintainer` | A review request is missing and the author's known permission is insufficient to make it. |
+| `ci` | A check or commit status is pending. |
+| `unknown` | Missing, ambiguous or clipped evidence requires inspection. |
+
+Open, non-draft PRs with no pending request get a review-request suggestion
+when GitHub requires review, or when GitHub reports no formal decision and
+the latest opinions show neither a current-head human approval nor an active
+change request. This is a workflow suggestion. The author can request review
+when their base-repository role permits it. The report uses a maintainer for
+known insufficient access and preserves uncertainty on failed permission
+lookups. GitHub documents [review permissions](https://docs.github.com/en/pull-requests/reference/pull-request-reviews).
+
+The CI summary considers the latest result for each status context and
+check within its repository, app and suite. It identifies failed and pending
+work even when the repository does not require those checks for merging.
+A `no_pending_action` result describes the captured signals and cannot certify
+merge eligibility. Closed and merged PRs have no pending actions.
+
+### Feedback and resolutions
+
+The model considers unresolved threads, submitted review bodies including
+approvals, and ordinary comments. It distinguishes work for this PR
+(`fix_now`), separate tracking (`follow_up`), questions, reviewer handoffs and
+informational messages. Linked thread counts and later replies help separate
+bot summaries from independent findings. The report keeps a thread open
+until GitHub says it is resolved. Check `needs_reply`, `needs_resolution` and
+`reply_state_unknown` separately.
+
+After an identifiable response, Copilot threads can carry a
+`suggested_resolution_reason` of `ADDRESSED`, `WONT_FIX`, or `INVALID`.
+Verify the response and code before choosing the reason. GitHub.com supplies
+any recorded `resolution_reason` on the original thread. Enterprise hosts
+omit the reason field for compatibility. The tool never posts a response,
+requests review, resolves a thread, approves or merges.
+
+### Request budget and coverage
+
+The GitHub requests reuse PR metadata and the review-thread query. A single
+additional base-repository permission lookup can be necessary when the author
+is someone else and review assignment is outstanding.
+
+One Decisions request covers up to 48 feedback items, with open threads first,
+then reviews and comments in reverse chronological order. The shared JSON
+input is capped at 48 KiB. Each text field uses at most 2,000 characters or
+`--text-limit`, whichever is smaller. The input includes untrusted review text,
+selected replies, up to three later author comments for context, and limited
+review metadata. It excludes PR descriptions, file patches and CI logs.
+The model request count is zero for closed or merged PRs, unstable snapshots,
+empty batches and `--text-limit 0`.
+
+Check `sources.assessment`, `assessment.complete`, `items_omitted`, and
+`output.omitted_items`. Clipping, refusals, ambiguous results and provider
+failures leave partial evidence and exit 3. The command preserves the available
+GitHub facts if classification fails.
 
 ## What the snapshot contains
 

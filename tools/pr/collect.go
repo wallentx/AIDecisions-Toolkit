@@ -86,6 +86,7 @@ type collector struct {
 	opts               Options
 	snapshot           Snapshot
 	start              IdentityVersion
+	viewerLogin        string
 	requests           int
 	retainedBytes      int
 	totalComments      int
@@ -128,6 +129,9 @@ func (c *collector) collectPinned(ref github.PullRequest, metadata Metadata) {
 	c.collectReviewThreads(ref)
 	c.collectIssueComments(ref)
 	c.collectReviews(ref)
+	if c.opts.Assess && needsReviewRequest(c.snapshot) {
+		c.collectAuthorPermission(ref)
+	}
 }
 
 func (c *collector) readPullRequest(ref github.PullRequest, final bool) (Metadata, bool) {
@@ -143,6 +147,9 @@ func (c *collector) readPullRequest(ref github.PullRequest, final bool) (Metadat
 		metadata.State == "" || metadata.UpdatedAt.IsZero() {
 		c.fail(SourcePullRequest, "invalid_response", "pull request metadata omitted identity fields")
 		return Metadata{}, false
+	}
+	if c.opts.Assess {
+		c.readReviewRequests(raw, &metadata)
 	}
 	return metadata, true
 }
@@ -173,6 +180,9 @@ func (c *collector) finishFreshness(startOK, endOK bool, end Metadata) {
 	}
 
 	changed := changedIdentityFields(c.start, identityVersion(end))
+	if c.opts.Assess && c.snapshot.PullRequest.Number != 0 {
+		changed = append(changed, changedReviewFields(c.snapshot.PullRequest, end)...)
+	}
 	c.snapshot.Freshness.ChangedFields = changed
 	if !c.retain(SourceFreshness, c.snapshot.Freshness) {
 		source = c.snapshot.Sources[SourceFreshness]
@@ -644,6 +654,7 @@ func (c *collector) collectReviewThreads(ref github.PullRequest) {
 	seenCursors := make(map[string]struct{})
 	c.threadIDs = make(map[string]struct{})
 	c.commentIDs = make(map[string]map[string]struct{})
+	query := reviewThreadsQuery(c.opts.Assess, ref.Host)
 	var cursor *string
 	knownTotal := -1
 	for page := 1; page <= c.opts.MaxPages; page++ {
@@ -655,9 +666,12 @@ func (c *collector) collectReviewThreads(ref github.PullRequest) {
 			"pageSize": c.opts.PerPage,
 		}
 		var data reviewThreadsData
-		err := c.graphQL(key, reviewThreadsQuery, variables, &data)
+		err := c.graphQL(key, query, variables, &data)
 		connection, ok := data.connection()
 		if ok {
+			if c.opts.Assess && err == nil && !c.readReviewDecision(data, page) {
+				return
+			}
 			if !c.processThreadNodes(key, connection.Nodes, err) {
 				return
 			}
@@ -732,6 +746,10 @@ func (c *collector) processThreadNodes(key string, nodes []*graphQLReviewThread,
 			Resolved:     node.IsResolved,
 			Outdated:     node.IsOutdated,
 			Comments:     []Comment{},
+		}
+		if c.opts.Assess {
+			thread.ResolutionReason = node.ResolutionReason
+			thread.ViewerCanResolve = node.ViewerCanResolve
 		}
 		thread.CommentsSource.Requests = 1
 		thread.CommentsSource.CapturedAt = c.snapshot.Sources[key].CapturedAt
@@ -935,9 +953,7 @@ func (c *collector) finish() {
 	now := time.Now().UTC()
 	c.snapshot.FinishedAt = now
 	complete := true
-	for _, key := range sourceKeys {
-		source := c.snapshot.Sources[key]
-		c.snapshot.Sources[key] = source
+	for _, source := range c.snapshot.Sources {
 		complete = complete && source.Complete
 	}
 	for i := range c.snapshot.ReviewThreads {
@@ -1253,22 +1269,28 @@ func (branch restBranch) normalize() Branch {
 }
 
 type restPullRequest struct {
-	ID             int64      `json:"id"`
-	NodeID         string     `json:"node_id"`
-	Number         int        `json:"number"`
-	HTMLURL        string     `json:"html_url"`
-	Title          string     `json:"title"`
-	Body           string     `json:"body"`
-	State          string     `json:"state"`
-	Draft          bool       `json:"draft"`
-	Merged         bool       `json:"merged"`
-	Mergeable      *bool      `json:"mergeable"`
-	MergeableState string     `json:"mergeable_state"`
-	User           restActor  `json:"user"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	ChangedFiles   int        `json:"changed_files"`
-	Head           restBranch `json:"head"`
-	Base           restBranch `json:"base"`
+	ID                 int64       `json:"id"`
+	NodeID             string      `json:"node_id"`
+	Number             int         `json:"number"`
+	HTMLURL            string      `json:"html_url"`
+	Title              string      `json:"title"`
+	Body               string      `json:"body"`
+	State              string      `json:"state"`
+	Draft              bool        `json:"draft"`
+	Merged             bool        `json:"merged"`
+	Mergeable          *bool       `json:"mergeable"`
+	MergeableState     string      `json:"mergeable_state"`
+	User               restActor   `json:"user"`
+	UpdatedAt          time.Time   `json:"updated_at"`
+	ChangedFiles       int         `json:"changed_files"`
+	Head               restBranch  `json:"head"`
+	Base               restBranch  `json:"base"`
+	RequestedReviewers []restActor `json:"requested_reviewers"`
+	RequestedTeams     []restTeam  `json:"requested_teams"`
+}
+
+type restTeam struct {
+	Slug string `json:"slug"`
 }
 
 func (pull restPullRequest) normalize() Metadata {
@@ -1437,11 +1459,18 @@ type graphQLPageInfo struct {
 }
 
 type reviewThreadsData struct {
-	Repository *struct {
-		PullRequest *struct {
-			ReviewThreads *graphQLReviewThreadsConnection `json:"reviewThreads"`
-		} `json:"pullRequest"`
-	} `json:"repository"`
+	Viewer     Actor                    `json:"viewer"`
+	Repository *graphQLReviewRepository `json:"repository"`
+}
+
+type graphQLReviewRepository struct {
+	ViewerPermission string             `json:"viewerPermission"`
+	PullRequest      *graphQLReviewPull `json:"pullRequest"`
+}
+
+type graphQLReviewPull struct {
+	ReviewDecision json.RawMessage                 `json:"reviewDecision,omitempty"`
+	ReviewThreads  *graphQLReviewThreadsConnection `json:"reviewThreads"`
 }
 
 func (data reviewThreadsData) connection() (*graphQLReviewThreadsConnection, bool) {
@@ -1458,14 +1487,16 @@ type graphQLReviewThreadsConnection struct {
 }
 
 type graphQLReviewThread struct {
-	DiffSide     string                     `json:"diffSide"`
-	ID           string                     `json:"id"`
-	IsResolved   bool                       `json:"isResolved"`
-	IsOutdated   bool                       `json:"isOutdated"`
-	Path         string                     `json:"path"`
-	Line         *int                       `json:"line"`
-	OriginalLine *int                       `json:"originalLine"`
-	Comments     *graphQLCommentsConnection `json:"comments"`
+	DiffSide         string                     `json:"diffSide"`
+	ID               string                     `json:"id"`
+	IsResolved       bool                       `json:"isResolved"`
+	ResolutionReason string                     `json:"resolutionReason"`
+	ViewerCanResolve *bool                      `json:"viewerCanResolve"`
+	IsOutdated       bool                       `json:"isOutdated"`
+	Path             string                     `json:"path"`
+	Line             *int                       `json:"line"`
+	OriginalLine     *int                       `json:"originalLine"`
+	Comments         *graphQLCommentsConnection `json:"comments"`
 }
 
 type graphQLCommentsConnection struct {

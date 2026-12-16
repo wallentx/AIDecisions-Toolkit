@@ -18,7 +18,7 @@ for you.
 | Tool | What it gives the agent |
 | --- | --- |
 | `AID.diff` | Evaluates a diff against named yes/no probability checks via native Decisions APIs |
-| `AID.pr` | Collects bounded, read-only GitHub pull-request files, checks, reviews, and threads with freshness tracking |
+| `AID.pr` | It collects PR evidence and can assess who needs to act next with `--assess`. |
 | `AID.pr-delta` | Reports what changed on a pull request since a reviewer's last review (head relation, hunk delta, threads, CI, and stack state) |
 | `AID.review-queue` | Lists open pull requests awaiting review, tagged `new` or `re_review` with each `pr-delta` verdict |
 | `AID.ci` | Collects attempt-pinned GitHub Actions job failures, annotations, redacted log excerpts, and artifact metadata |
@@ -105,8 +105,8 @@ AID.diff --diff change.diff --context 'Public REST API'
 ```
 
 The suite starts with no Decisions provider or model selected. You can also
-pass `--provider` and `--model` for a single request. The other tools work
-without a model. For live requests, set the environment
+pass `--provider` and `--model` for a single request. The same selection applies to `AID.pr --assess`.
+Ordinary evidence collection works without a model. For live requests, set the environment
 variable named in the menu or use `k` to specify the path to a key file.
 The environment variable takes precedence. The CLI prints JSON for pipes
 and a table in a terminal. The [provider guide](docs/usage.md) describes
@@ -116,9 +116,16 @@ the available models, API access, and configuration overrides.
 
 ```sh
 AID.pr --repo OWNER/REPO --pr 42 --json
+AID.pr --repo OWNER/REPO --pr 42 --assess --text
 AID.pr-delta --repo OWNER/REPO --pr 42 --text
 AID.review-queue --text
 ```
+
+Use [`AID.pr --assess`](docs/pr.md#who-needs-to-act-next) to see who needs
+to act on a PR. It combines GitHub's review and merge state with at most one
+Decisions request containing bounded excerpts of reviews, comments and replies.
+The report includes fixes, follow-ups, missing replies, and conversations
+that still need resolution.
 
 All three GitHub PR tools reuse your installed `gh` authentication and perform
 read-only API requests without posting comments or approving changes. Inspect

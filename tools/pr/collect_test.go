@@ -60,18 +60,7 @@ func (fake *fakeAPI) GraphQL(_ context.Context, query string, variables map[stri
 			return err
 		}
 	}
-	data := reviewThreadsData{Repository: &struct {
-		PullRequest *struct {
-			ReviewThreads *graphQLReviewThreadsConnection `json:"reviewThreads"`
-		} `json:"pullRequest"`
-	}{PullRequest: &struct {
-		ReviewThreads *graphQLReviewThreadsConnection `json:"reviewThreads"`
-	}{ReviewThreads: &graphQLReviewThreadsConnection{
-		TotalCount: intPointer(0),
-		Nodes:      []*graphQLReviewThread{},
-		PageInfo:   graphQLPageInfo{HasNextPage: boolPointer(false)},
-	}}}}
-	return copyJSON(out, data)
+	return setThreadData(out, []*graphQLReviewThread{}, graphQLPageInfo{HasNextPage: boolPointer(false)})
 }
 
 func TestCollectPaginatesRESTAndOrdersEvidence(t *testing.T) {
@@ -669,13 +658,7 @@ func setThreadData(out any, nodes []*graphQLReviewThread, pageInfo graphQLPageIn
 	if len(totals) != 0 {
 		total = totals[0]
 	}
-	data := reviewThreadsData{Repository: &struct {
-		PullRequest *struct {
-			ReviewThreads *graphQLReviewThreadsConnection `json:"reviewThreads"`
-		} `json:"pullRequest"`
-	}{PullRequest: &struct {
-		ReviewThreads *graphQLReviewThreadsConnection `json:"reviewThreads"`
-	}{ReviewThreads: &graphQLReviewThreadsConnection{
+	data := reviewThreadsData{Repository: &graphQLReviewRepository{PullRequest: &graphQLReviewPull{ReviewThreads: &graphQLReviewThreadsConnection{
 		TotalCount: intPointer(total), Nodes: nodes, PageInfo: pageInfo,
 	}}}}
 	return copyJSON(out, data)

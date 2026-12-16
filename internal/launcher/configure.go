@@ -195,6 +195,9 @@ func (m *configMenu) showSettings(info decisions.ProviderInfo) error {
 			fmt.Fprintln(m.out, "  [d] AID.diff will keep its own overrides. Press d to use the suite settings.")
 		}
 	}
+	if m.editor.HasPROverrides() {
+		fmt.Fprintln(m.out, "      AID.pr --assess will keep its tools.pr overrides.")
+	}
 	_, err := fmt.Fprintln(m.out, "\n  [s] Save settings    [q] Cancel")
 	return err
 }

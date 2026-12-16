@@ -11,7 +11,7 @@ or `AID --config` in a terminal. Enter a provider number or ID, then pick
 a listed model or enter a custom ID. Enter keeps a previously saved selection.
 The menu works offline. If either setting is missing, `AID.diff` exits 2
 with setup instructions before reading the diff, credentials, or network.
-Commands that only collect evidence, such as `AID.pr`, work without a model.
+Evidence collection works without a model. The optional [`AID.pr --assess`](pr.md#who-needs-to-act-next) mode uses the selected provider and model. The editor preserves `tools.pr` overrides when switching profiles.
 
 - The `p` and `m` keys change the provider and model. Switching providers loads
   that provider's saved profile. Save edits with `s` before switching.

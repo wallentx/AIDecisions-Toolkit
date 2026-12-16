@@ -1,7 +1,7 @@
 {
   "id": "pr",
   "command": "AID.pr",
-  "version": "0.2.0",
-  "description": "Collect bounded GitHub pull request evidence with source completeness and freshness checks.",
+  "version": "0.3.0",
+  "description": "Collect GitHub pull request evidence and optionally assess who needs to act next.",
   "package": "./cmd/AID.pr"
 }

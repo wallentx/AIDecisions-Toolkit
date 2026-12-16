@@ -90,6 +90,9 @@ tools:
   discover:
     provider: codex # history provider
     page_size: 8
+  pr:
+    endpoint: https://original.example/pr
+    api_key_file: pr.key
 updates:
   repository: owner/fork
 `
@@ -123,6 +126,10 @@ updates:
 	}
 	if cfg.Providers["openai"].Model != "original-model" || cfg.Updates.Repository != "owner/fork" {
 		t.Fatal("unrelated config lost")
+	}
+	pr, err := cfg.ResolveDecisions("pr", config.Overrides{})
+	if err != nil || pr.Provider != "openai" || pr.Endpoint != "https://original.example/pr" || filepath.Base(pr.APIKeyFile) != "pr.key" {
+		t.Fatalf("PR assessment settings were reassigned: %+v %v", pr, err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || !bytes.Contains(data, []byte("# history provider")) || !bytes.Contains(data, []byte("page_size: 8")) {
