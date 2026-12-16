@@ -17,6 +17,7 @@ const (
 	NVIDIAEndpoint         = "https://integrate.api.nvidia.com/v1/systemone"
 	SubQEndpoint           = "https://api.subq.ai/v1/systemone"
 	CelerisEndpoint        = "https://inference.celeris.ai/celeris-1-decision/v1/systemone"
+	celerisMaxJSONValues   = 100_000
 	FastinoEndpoint        = "https://api.fastino.ai/v1/systemone"
 )
 
@@ -42,6 +43,22 @@ type systemOneWireQuestion struct {
 	Type         string `json:"type"`
 	Instructions string `json:"instructions"`
 	Criteria     any    `json:"criteria,omitempty"`
+}
+
+// Count the encoded objects, arrays and scalar values. Object keys don't
+// count, and state is a single string even when it contains JSON text.
+func (wire systemOneWireRequest) jsonValueCount() int {
+	count := 4 // root object, model, state and questions object
+	for _, q := range wire.Questions {
+		count += 3 // question object, type and instructions
+		switch criteria := q.Criteria.(type) {
+		case map[string]string:
+			count += 1 + len(criteria)
+		case []string:
+			count += 1 + len(criteria)
+		}
+	}
+	return count
 }
 
 func (a systemOneAdapter) prepare(req Request, clientModel, endpoint string) (Preview, map[string]map[string]ChoiceValue, error) {
@@ -159,6 +176,9 @@ func encodeSystemOneWireRequest(
 		Model:     model,
 		State:     req.Input,
 		Questions: questions,
+	}
+	if provider == ProviderCeleris && wire.jsonValueCount() > celerisMaxJSONValues {
+		return nil, nil, &UnsupportedError{Provider: provider, Feature: "request body with more than 100,000 JSON values"}
 	}
 	body, err := json.Marshal(wire)
 	if err != nil {

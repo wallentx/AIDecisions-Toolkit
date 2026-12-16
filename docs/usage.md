@@ -215,7 +215,7 @@ smaller request limit based on context length.
 | --- | ---: | ---: | --- |
 | NVIDIA | 512 | 255 | The adapter preserves optional predicate confidence. |
 | SubQ | 256 | 10 | Question names have a 100-character limit. |
-| Celeris | 512 | 64 | The encoded body may be at most 8 MiB. |
+| Celeris | 512 | 64 | The request body can contain up to 100,000 JSON values and occupy up to 8 MiB. |
 | Fastino | Context dependent | 255 | The adapter uses [`expected_level`](https://docs.fastino.ai/concepts/glide-score) for the weighted score. The `fastino/GLiDE` alias follows Fastino's serving version. |
 
 The current implementation enforces three scope and verification boundaries:

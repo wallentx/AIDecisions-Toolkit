@@ -141,6 +141,49 @@ func TestNativeSystemOneLimits(t *testing.T) {
 	}
 }
 
+func TestCelerisJSONValueLimit(t *testing.T) {
+	choices := make([]ChoiceOption, 255)
+	for i := range choices {
+		choices[i].Value = StringChoice(fmt.Sprint(i))
+	}
+	// Four envelope values plus 386 questions of 259 values each leave
+	// exactly 22 values for the three predicates and one four-level score.
+	req := Request{Input: "evidence"}
+	for i := 0; i < 386; i++ {
+		req.Questions = append(req.Questions, Question{
+			Name: fmt.Sprintf("choice%d", i), Type: QuestionChoice, Instructions: "Pick one.", Choices: choices,
+		})
+	}
+	req.Questions = append(req.Questions,
+		Question{Name: "plain", Type: QuestionPredicate, Instructions: "Valid?"},
+		Question{Name: "one", Type: QuestionPredicate, Instructions: "Valid?", Criteria: &PredicateCriteria{TrueDescription: "Yes"}},
+		Question{Name: "both", Type: QuestionPredicate, Instructions: "Valid?", Criteria: &PredicateCriteria{TrueDescription: "Yes", FalseDescription: "No"}},
+		Question{Name: "score", Type: QuestionScore, Instructions: "Rate.", Levels: []ScoreLevel{{Label: "A"}, {Label: "B"}, {Label: "C"}, {Label: "D"}}},
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("oversized batch reached the network")
+	}))
+	defer srv.Close()
+	client := Client{Provider: ProviderCeleris, Model: "celeris-1.1-decision", Endpoint: srv.URL, APIKey: "test"}
+	if _, err := client.Preview(req); err != nil {
+		t.Fatalf("100,000 values should fit: %v", err)
+	}
+
+	score := &req.Questions[len(req.Questions)-1]
+	score.Levels = append(score.Levels, ScoreLevel{Label: "E"})
+	check := func(err error) {
+		t.Helper()
+		var unsupported *UnsupportedError
+		if !errors.As(err, &unsupported) || unsupported.Provider != ProviderCeleris || !strings.Contains(unsupported.Feature, "JSON values") {
+			t.Fatalf("expected a Celeris value limit error for 100,001 values, got %v", err)
+		}
+	}
+	_, err := client.Preview(req)
+	check(err)
+	_, err = client.Decide(t.Context(), req)
+	check(err)
+}
+
 func TestFastinoRejectsMalformedScore(t *testing.T) {
 	req := Request{Input: "case", Questions: []Question{{Name: "severity", Type: QuestionScore, Instructions: "How severe?", Levels: []ScoreLevel{{Label: "low"}, {Label: "high"}}}}}
 	for _, fields := range []string{`"score":1`, `"score":1,"expected_level":1.5`, `"score":2,"expected_level":0.9`} {
