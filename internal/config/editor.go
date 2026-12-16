@@ -19,6 +19,7 @@ type Editor struct {
 	Config   Config
 	original []byte
 	diff     toolOptionsLayer
+	pr       toolOptionsLayer
 }
 
 func readEditable(path string) ([]byte, error) {
@@ -55,6 +56,9 @@ func OpenEditor(path string) (*Editor, error) {
 	if err := e.Config.DecodeTool("diff", &e.diff); err != nil {
 		return nil, err
 	}
+	if err := e.Config.DecodeTool("pr", &e.pr); err != nil {
+		return nil, err
+	}
 	return e, nil
 }
 
@@ -76,6 +80,15 @@ func (e *Editor) KeyPath(path string) (string, error) {
 func (e *Editor) HasDiffOverrides() bool {
 	d := e.diff
 	return d.Provider != nil || d.Model != nil || d.Endpoint != nil || d.APIKeyFile != nil || len(d.APIKeyFiles) != 0
+}
+
+func (e *Editor) HasPROverrides() bool {
+	p := e.pr
+	return p.Provider != nil || p.Model != nil || p.Endpoint != nil || p.APIKeyFile != nil || len(p.APIKeyFiles) != 0
+}
+
+func (layer toolOptionsLayer) inheritsProviderSettings() bool {
+	return layer.Provider == nil && (layer.Model != nil || layer.Endpoint != nil || layer.APIKeyFile != nil)
 }
 
 // yamlField finds or adds a mapping entry without decoding unrelated tools
@@ -230,10 +243,13 @@ func (e *Editor) apply(root *yaml.Node, info decisions.ProviderInfo, opts, prior
 		diff := yamlField(yamlField(root, "tools"), "diff")
 		if followDefaults {
 			removeValues(diff, "provider", "model", "endpoint", "api_key_file", "api_key_files")
-		} else if switched && e.diff.Provider == nil && (e.diff.Model != nil || e.diff.Endpoint != nil || e.diff.APIKeyFile != nil) {
+		} else if switched && e.diff.inheritsProviderSettings() {
 			// An inherited provider must not send an existing key to a new host.
 			setValue(diff, "provider", string(oldProvider))
 		}
+	}
+	if switched && e.pr.inheritsProviderSettings() {
+		setValue(yamlField(yamlField(root, "tools"), "pr"), "provider", string(oldProvider))
 	}
 }
 

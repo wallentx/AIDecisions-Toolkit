@@ -5,12 +5,25 @@ description: Collect bounded, read-only GitHub pull request evidence before revi
 
 # Collect pull-request evidence
 
-Use this tool when a PR needs current, structured GitHub evidence. It uses the installed `gh` authentication and makes read-only API requests only. It does not manage tokens, call a model, inspect deep CI logs, or mutate GitHub.
+Use this tool when a PR needs current, structured GitHub evidence. It uses the installed `gh` authentication and makes read-only API requests only. Ordinary collection runs without a model.
 
 ```sh
 {{AID_COMMAND}} --repo OWNER/REPO --pr 42 --json
 {{AID_COMMAND}} https://github.com/OWNER/REPO/pull/42 --text
 ```
+
+When the user asks who needs to act, `--assess --text` summarizes owners and
+actions, and `--assess --json` includes `assessment.items` with evidence links.
+Use this opt-in mode only when sharing bounded excerpts from review bodies,
+comments and replies with the configured Decisions provider is appropriate.
+It makes at most one model request. Use `--assess --dry-run` to check the
+selection locally. The `--text-limit 0` option disables inference.
+
+Check `assessment.complete`, `sources.assessment`, and `waiting_on` before
+drawing conclusions. An approval can still include a fix or a follow-up.
+Inspect the linked feedback and the code before acting. Outstanding replies and
+resolution are separate tasks. Copilot resolution reasons are suggestions for
+a human to verify. GitHub writes require separate authorization.
 
 For GitHub Enterprise, provide a URL and matching host:
 

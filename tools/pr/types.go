@@ -12,15 +12,16 @@ import (
 const SchemaVersion = 1
 
 const (
-	SourcePullRequest   = "pull_request"
-	SourceFiles         = "files"
-	SourceChecks        = "checks"
-	SourceStatuses      = "statuses"
-	SourceReviewThreads = "review_threads"
-	SourceIssueComments = "issue_comments"
-	SourceReviews       = "reviews"
-	SourceFreshness     = "freshness"
-	SourceOpenFindings  = "open_findings"
+	SourcePullRequest      = "pull_request"
+	SourceFiles            = "files"
+	SourceChecks           = "checks"
+	SourceStatuses         = "statuses"
+	SourceReviewThreads    = "review_threads"
+	SourceIssueComments    = "issue_comments"
+	SourceReviews          = "reviews"
+	SourceFreshness        = "freshness"
+	SourceOpenFindings     = "open_findings"
+	SourceAuthorPermission = "author_permission"
 )
 
 // API is the read-only GitHub transport used by Collect.
@@ -32,6 +33,7 @@ type API interface {
 // Options bounds API work and retained normalized evidence. A zero value uses
 // the defaults. Positive values are hard limits and are never raised.
 type Options struct {
+	Assess           bool
 	PerPage          int
 	MaxPages         int
 	MaxItems         int
@@ -69,25 +71,32 @@ type Snapshot struct {
 	IssueComments []Comment                  `json:"issue_comments"`
 	Reviews       []Review                   `json:"reviews"`
 	OpenFindings  *OpenFindings              `json:"open_findings,omitempty"`
+	Assessment    *Assessment                `json:"assessment,omitempty"`
 }
 
 type Metadata struct {
-	ID             int64     `json:"id"`
-	NodeID         string    `json:"node_id"`
-	Number         int       `json:"number"`
-	URL            string    `json:"url"`
-	Title          string    `json:"title"`
-	Body           string    `json:"body"`
-	State          string    `json:"state"`
-	Draft          bool      `json:"draft"`
-	Merged         bool      `json:"merged"`
-	Mergeable      *bool     `json:"mergeable"`
-	MergeableState string    `json:"mergeable_state"`
-	Author         Actor     `json:"author"`
-	UpdatedAt      time.Time `json:"updated_at"`
-	ChangedFiles   int       `json:"changed_files"`
-	Head           Branch    `json:"head"`
-	Base           Branch    `json:"base"`
+	ID                  int64     `json:"id"`
+	NodeID              string    `json:"node_id"`
+	Number              int       `json:"number"`
+	URL                 string    `json:"url"`
+	Title               string    `json:"title"`
+	Body                string    `json:"body"`
+	State               string    `json:"state"`
+	Draft               bool      `json:"draft"`
+	Merged              bool      `json:"merged"`
+	Mergeable           *bool     `json:"mergeable"`
+	MergeableState      string    `json:"mergeable_state"`
+	Author              Actor     `json:"author"`
+	UpdatedAt           time.Time `json:"updated_at"`
+	ChangedFiles        int       `json:"changed_files"`
+	Head                Branch    `json:"head"`
+	Base                Branch    `json:"base"`
+	RequestedReviewers  []string  `json:"requested_reviewers,omitempty"`
+	RequestedTeams      []string  `json:"requested_teams,omitempty"`
+	ReviewRequestsKnown bool      `json:"review_requests_known,omitempty"`
+	ReviewDecision      string    `json:"review_decision,omitempty"`
+	ReviewDecisionKnown bool      `json:"review_decision_known,omitempty"`
+	AuthorPermission    string    `json:"author_permission,omitempty"`
 }
 
 type Branch struct {
@@ -190,16 +199,18 @@ type CommitStatus struct {
 type RepositoryScope = github.Repository
 
 type ReviewThread struct {
-	DiffSide       string          `json:"diff_side,omitempty"`
-	ID             string          `json:"id"`
-	URL            string          `json:"url,omitempty"`
-	Path           string          `json:"path,omitempty"`
-	Line           *int            `json:"line,omitempty"`
-	OriginalLine   *int            `json:"original_line,omitempty"`
-	Resolved       bool            `json:"resolved"`
-	Outdated       bool            `json:"outdated"`
-	Comments       []Comment       `json:"comments"`
-	CommentsSource evidence.Source `json:"comments_source"`
+	DiffSide         string          `json:"diff_side,omitempty"`
+	ID               string          `json:"id"`
+	URL              string          `json:"url,omitempty"`
+	Path             string          `json:"path,omitempty"`
+	Line             *int            `json:"line,omitempty"`
+	OriginalLine     *int            `json:"original_line,omitempty"`
+	Resolved         bool            `json:"resolved"`
+	ResolutionReason string          `json:"resolution_reason,omitempty"`
+	ViewerCanResolve *bool           `json:"viewer_can_resolve,omitempty"`
+	Outdated         bool            `json:"outdated"`
+	Comments         []Comment       `json:"comments"`
+	CommentsSource   evidence.Source `json:"comments_source"`
 }
 
 type Comment struct {

@@ -75,23 +75,36 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 	host := flags.String("hostname", initial.Hostname, "GitHub host; PR URL must match this host")
 	gh := flags.String("gh", initial.GH, "GitHub CLI executable")
 	configPath := flags.String("config", "", "AID YAML configuration path")
-	timeout := flags.Float64("timeout", 120, "total collection timeout in seconds; supports global/tool config")
+	timeout := flags.Float64("timeout", 120, "total timeout in seconds for collection and optional assessment")
 	pageSize := flags.Int("page-size", initial.PageSize, "items requested per API page")
 	maxPages := flags.Int("max-pages", initial.MaxPages, "maximum pages per collection")
 	maxItems := flags.Int("max-items", initial.MaxItems, "maximum items per collection")
 	maxComments := flags.Int("max-comments", initial.MaxComments, "maximum review-thread comments in total")
-	maxRequests := flags.Int("max-requests", initial.MaxRequests, "maximum API requests including final identity read")
+	maxRequests := flags.Int("max-requests", initial.MaxRequests, "maximum GitHub API requests including final identity read")
 	maxRetained := flags.Int("max-retained-bytes", initial.MaxRetainedBytes, "maximum normalized evidence retained during collection")
 	maxResponse := flags.Int64("max-response-bytes", initial.MaxResponseBytes, "maximum bytes per GitHub response")
 	maxOutput := flags.Int("max-output-bytes", initial.MaxOutputBytes, "maximum encoded JSON result bytes")
 	textLimit := flags.Int("text-limit", initial.TextLimit, "maximum Unicode characters per body; 0 omits body text")
-	dryRun := flags.Bool("dry-run", false, "preview collection without running gh or contacting GitHub")
+	assess := flags.Bool("assess", false, "assess who should act next on the pull request")
+	provider := flags.String("provider", "", "Decisions provider override for --assess")
+	model := flags.String("model", "", "Decisions model override for --assess")
+	dryRun := flags.Bool("dry-run", false, "preview locally without running gh, loading credentials, or contacting a model")
 	showVersion := flags.Bool("version", false, "print tool and suite versions")
 	jsonOutput := flags.Bool("json", false, "emit JSON evidence")
 	textOutput := flags.Bool("text", false, "emit a readable status summary")
 	cliLimits.Help(flags)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: AID.pr [options] https://github.com/OWNER/REPO/pull/NUMBER\n       AID.pr --repo OWNER/REPO --pr NUMBER [options]\n\nCollect read-only evidence using gh authentication. No model call.\nExit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.")
+		fmt.Fprintln(stderr, `Usage: AID.pr [options] https://github.com/OWNER/REPO/pull/NUMBER
+       AID.pr --repo OWNER/REPO --pr NUMBER [options]
+
+AID.pr uses gh for read-only GitHub requests. By default it makes no model calls.
+With --assess, it may also check the author's repository permission. For open PRs
+with review activity, it sends review metadata and excerpts from reviews,
+comments, and replies to the selected provider in at most one request.
+The --text-limit 0 option disables model requests.
+You can select a provider and model with AID -c or --provider and --model.
+
+Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(interspersedFlags(flags, args)); err != nil {
@@ -115,20 +128,38 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 		}
 		return 0
 	}
+	visited := make(map[string]bool)
+	flags.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	if !*assess && (visited["provider"] || visited["model"]) {
+		return cliError(stderr, 2, "--provider and --model require --assess")
+	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		return cliError(stderr, 2, "cannot load AID configuration")
 	}
-	common, err := cfg.Resolve("pr")
-	if err != nil {
-		return cliError(stderr, 2, "invalid common settings for pr")
+	var common config.Options
+	if *assess {
+		var overrides config.Overrides
+		if visited["provider"] {
+			overrides.Provider = provider
+		}
+		if visited["model"] {
+			overrides.Model = model
+		}
+		common, err = cfg.ResolveDecisions("pr", overrides)
+		if err != nil {
+			return cliError(stderr, 2, err.Error())
+		}
+	} else {
+		common, err = cfg.Resolve("pr")
+		if err != nil {
+			return cliError(stderr, 2, "invalid common settings for pr")
+		}
 	}
 	configured := defaults()
 	if err := cfg.DecodeTool("pr", &configured); err != nil {
 		return cliError(stderr, 2, "invalid tools.pr settings")
 	}
-	visited := make(map[string]bool)
-	flags.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 	if !visited["hostname"] {
 		*host = configured.Hostname
 	}
@@ -168,7 +199,7 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 	if err != nil {
 		return cliError(stderr, 2, "use a valid HTTPS PR URL matching --hostname, or --repo OWNER/REPO --pr NUMBER")
 	}
-	opts := Options{PerPage: *pageSize, MaxPages: *maxPages, MaxItems: *maxItems, MaxTotalComments: *maxComments, MaxRequests: *maxRequests, MaxRetainedBytes: *maxRetained}
+	opts := Options{Assess: *assess, PerPage: *pageSize, MaxPages: *maxPages, MaxItems: *maxItems, MaxTotalComments: *maxComments, MaxRequests: *maxRequests, MaxRetainedBytes: *maxRetained}
 	if *dryRun {
 		preview := struct {
 			SchemaVersion int                `json:"schema_version"`
@@ -177,12 +208,25 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 			ReadOnly      bool               `json:"read_only"`
 			Timeout       float64            `json:"timeout_seconds"`
 			Limits        map[string]int64   `json:"limits"`
+			Assessment    map[string]any     `json:"assessment,omitempty"`
 		}{1, "dry-run", ref, true, *timeout, map[string]int64{
 			"page_size": int64(*pageSize), "max_pages": int64(*maxPages), "max_items": int64(*maxItems),
 			"max_comments": int64(*maxComments), "max_requests": int64(*maxRequests),
 			"max_retained_bytes": int64(*maxRetained), "max_response_bytes": *maxResponse,
 			"max_output_bytes": int64(*maxOutput), "text_limit": int64(*textLimit),
-		}}
+		}, nil}
+		if *assess {
+			maxModelRequests := 1
+			input := "The provider receives review metadata and excerpts from reviews, comments, and replies."
+			if *textLimit == 0 {
+				maxModelRequests = 0
+				input = "The --text-limit 0 option disables model requests."
+			}
+			preview.Assessment = map[string]any{
+				"provider": common.Provider, "model": common.Model, "max_model_requests": maxModelRequests,
+				"input": input, "optional_github_lookup": SourceAuthorPermission,
+			}
+		}
 		if err := json.NewEncoder(stdout).Encode(preview); err != nil {
 			return cliError(stderr, 1, "cannot write collection preview")
 		}
@@ -194,6 +238,9 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 	defer cancel()
 	api := newAPI(github.Client{Executable: *gh, Host: ref.Host, MaxResponseBytes: *maxResponse})
 	snapshot := Collect(ctx, api, ref, opts)
+	if *assess {
+		assessPR(ctx, &snapshot, common, *textLimit)
+	}
 	encoded, complete, err := render(snapshot, *maxOutput, *textLimit)
 	if err != nil {
 		return cliError(stderr, 1, "cannot encode evidence within output budget; increase --max-output-bytes")

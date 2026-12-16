@@ -1,23 +1,41 @@
 package pr
 
-const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!, $cursor: String, $pageSize: Int!) {
+import "strings"
+
+func reviewThreadsQuery(assess bool, host string) string {
+	var viewer, permission, decision, threadFields string
+	if assess {
+		viewer = "viewer { login }"
+		permission = "viewerPermission"
+		decision = "reviewDecision"
+		threadFields = "viewerCanResolve"
+		// Older GitHub Enterprise Server schemas lack resolutionReason.
+		if host == "" || strings.EqualFold(host, "github.com") {
+			threadFields += " resolutionReason"
+		}
+	}
+	return `query($owner: String!, $name: String!, $number: Int!, $cursor: String, $pageSize: Int!) {
+  ` + viewer + `
   repository(owner: $owner, name: $name) {
+    ` + permission + `
     pullRequest(number: $number) {
-		  reviewThreads(first: $pageSize, after: $cursor) {
-			totalCount
+      ` + decision + `
+      reviewThreads(first: $pageSize, after: $cursor) {
+        totalCount
         nodes {
           id
           isResolved
+          ` + threadFields + `
           isOutdated
           diffSide
           path
           line
           originalLine
-			comments(first: $pageSize) {
-			  totalCount
+          comments(first: $pageSize) {
+            totalCount
             nodes {
               id
-			  fullDatabaseId
+              fullDatabaseId
               url
               author { login type: __typename }
               authorAssociation
@@ -41,6 +59,7 @@ const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!
     }
   }
 }`
+}
 
 const reviewThreadCommentsQuery = `query($threadID: ID!, $cursor: String, $pageSize: Int!) {
   node(id: $threadID) {

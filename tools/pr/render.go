@@ -9,6 +9,7 @@ import (
 	"maps"
 	"sort"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -42,7 +43,11 @@ func render(snapshot Snapshot, maxBytes, textLimit int) ([]byte, bool, error) {
 		return nil, false, errors.New("missing source metadata")
 	}
 	findingsDocument, _ := document[SourceOpenFindings].(map[string]any)
+	assessment, _ := document[sourceAssessment].(map[string]any)
 	mark := func(name string, status map[string]any, code string) {
+		if name == sourceAssessment {
+			assessment["complete"] = false
+		}
 		for _, dependency := range append([]string{SourceOpenFindings}, findingSources...) {
 			if name == dependency {
 				findingsDocument["complete"] = false
@@ -184,6 +189,11 @@ func render(snapshot Snapshot, maxBytes, textLimit int) ([]byte, bool, error) {
 			return nil, false, err
 		}
 	}
+	if assessment != nil {
+		if err := reduce(assessment, "items", sourceAssessment, "assessment.items", nil); err != nil {
+			return nil, false, err
+		}
+	}
 	for _, name := range []string{"files", "statuses", "checks", "issue_comments", "reviews"} {
 		if err := reduce(document, name, name, name, nil); err != nil {
 			return nil, false, err
@@ -265,6 +275,18 @@ func writeText(w io.Writer, encoded []byte) error {
 	if _, err := fmt.Fprintf(w, "AID.pr: %q\nComplete: %v (capture is not atomic)\n", metadata["title"], document["complete"]); err != nil {
 		return err
 	}
+	if _, ok := document[sourceAssessment]; ok {
+		var result struct {
+			Assessment Assessment `json:"assessment"`
+			PR         Metadata   `json:"pull_request"`
+		}
+		if err := json.Unmarshal(encoded, &result); err != nil {
+			return err
+		}
+		if err := writeAssessment(w, result.Assessment, result.PR); err != nil {
+			return err
+		}
+	}
 	if findings, ok := document[SourceOpenFindings].(map[string]any); ok {
 		counts, _ := findings["counts"].(map[string]any)
 		if _, err := fmt.Fprintf(w, "Open findings: %v bot, %v human, %v unknown; %v outdated; %v review bodies (complete: %v).\n", counts["bot"], counts["human"], counts["unknown"], counts["outdated"], counts["unthreaded_bodies"], findings["complete"]); err != nil {
@@ -293,5 +315,49 @@ func writeText(w io.Writer, encoded []byte) error {
 		}
 	}
 	_, err := fmt.Fprintln(w, "Use --json for evidence. Exit 3 means incomplete, capped, or changed evidence.")
+	return err
+}
+
+func writeAssessment(w io.Writer, a Assessment, pr Metadata) error {
+	var out strings.Builder
+	fmt.Fprintf(&out, "Assessment: %s (complete: %t, model requests: %d)\n", a.State, a.Complete, a.ModelRequests)
+	if len(a.WaitingOn) > 0 {
+		fmt.Fprintf(&out, "Waiting on: %s\n", strings.Join(a.WaitingOn, ", "))
+	}
+	fmt.Fprintf(&out, "Author: %q   Requested reviewers: %q   Teams: %q\n", pr.Author.Login, pr.RequestedReviewers, pr.RequestedTeams)
+	if a.ReviewDecision != "" {
+		fmt.Fprintf(&out, "GitHub review decision: %q\n", a.ReviewDecision)
+	}
+	for _, action := range a.Actions {
+		fmt.Fprintf(&out, "  %-11s %s (%d)\n", action.Owner, strings.ReplaceAll(action.Action, "_", " "), action.Count)
+	}
+	if len(a.CI.FailedNames) > 0 {
+		fmt.Fprintf(&out, "Failed checks: %q\n", a.CI.FailedNames)
+	}
+	if a.OpenThreads > 0 {
+		fmt.Fprintf(&out, "Conversations: %d need resolution, %d need a reply.\n", a.OpenThreads, a.NeedsReply)
+	}
+	for _, item := range a.Items {
+		if item.Action == "" {
+			continue
+		}
+		fmt.Fprintf(&out, "  %s %q  %s: %s", item.Source, item.Author, item.Owner, strings.ReplaceAll(item.Action, "_", " "))
+		if item.NeedsReply && item.Action != "respond" {
+			fmt.Fprint(&out, ", reply")
+		}
+		if item.NeedsResolution && item.Action != "verify_then_resolve" {
+			fmt.Fprint(&out, ", resolve after verification")
+		}
+		if item.SuggestedResolutionReason != "" {
+			fmt.Fprintf(&out, " (%s)", item.SuggestedResolutionReason)
+		}
+		if item.URL != "" {
+			fmt.Fprintf(&out, "  %q", item.URL)
+		} else {
+			fmt.Fprintf(&out, "  %q", item.ID)
+		}
+		fmt.Fprintln(&out)
+	}
+	_, err := io.WriteString(w, out.String())
 	return err
 }
