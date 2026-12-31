@@ -18,6 +18,7 @@ import (
 	"aid/internal/config"
 	"aid/internal/github"
 	core "aid/internal/prdelta"
+	"aid/internal/terminal"
 
 	"golang.org/x/term"
 )
@@ -96,8 +97,13 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 	textOutput := flags.Bool("text", false, "emit a short readable summary")
 	cliLimits.Help(flags)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: AID.pr-delta [options] https://github.com/OWNER/REPO/pull/NUMBER\n       AID.pr-delta --repo OWNER/REPO --pr NUMBER [--reviewer LOGIN] [--since-commit SHA] [options]\n\nReport what changed in a pull request since a reviewer's last review. Read-only; no model call.\nExit 0: complete; 3: incomplete, missing baseline, or head or base moved; 2: usage; 1: fatal error.")
-		flags.PrintDefaults()
+		terminal.Help(stderr, `Usage: AID.pr-delta [options] https://github.com/OWNER/REPO/pull/NUMBER
+       AID.pr-delta --repo OWNER/REPO --pr NUMBER [--reviewer LOGIN] [--since-commit SHA] [options]
+
+Report what changed in a pull request since a reviewer's last review. Read-only; no model call.
+Exit 0: complete; 3: incomplete, missing baseline, or head or base moved; 2: usage; 1: fatal error.
+`)
+		terminal.PrintDefaults(flags)
 	}
 	if err := flags.Parse(interspersedFlags(flags, args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -215,7 +221,7 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(*timeout*float64(time.Second)))
 	defer cancel()
-	fmt.Fprintf(stderr, "%s: collecting %s/%s#%d\n", command, ref.Owner, ref.Name, ref.Number)
+	fmt.Fprintf(stderr, "%s: collecting %s/%s#%d\n", terminal.For(stderr).Accent(command), ref.Owner, ref.Name, ref.Number)
 	api := newAPI(github.Client{Executable: *gh, Host: ref.Host, MaxResponseBytes: *maxResponse})
 	result := core.Collect(ctx, api, ref, opts)
 	encoded, rendered, err := core.Render(result, *maxOutput)
@@ -260,7 +266,7 @@ func validCommitPrefix(value string) bool {
 }
 
 func cliError(w io.Writer, code int, message string) int {
-	fmt.Fprintln(w, command+":", message)
+	fmt.Fprintln(w, terminal.For(w).Error(command+":"), message)
 	return code
 }
 

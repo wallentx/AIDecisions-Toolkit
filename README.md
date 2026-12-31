@@ -76,12 +76,23 @@ directory to `PATH`, or build directly into your binary directory with
 | `AID -v`, `AID --version` | Show suite and individual executable versions |
 | `AID -u`, `AID --update` | Fetch release source, build locally, and replace installed binaries |
 | `AID -b`, `AID --build` | Print the new-tool intake template for an agent or user |
+| `AID completion SHELL` | The launcher generates a completion script for the entire suite. |
 | `AID -h`, `AID --help` | Show usage |
 
 `--init` follows Reflect's provider-selection and review/apply pattern and
 writes nothing until you confirm the plan. `--build` prints the design intake,
 whereas `go run ./cmd/aid-build` compiles the source tree. `--list` and
 `--version` accept `--json`.
+
+## Terminal colors and completion
+
+Help, status messages, and human-readable reports use color on supported
+terminals. Set `NO_COLOR=1` to turn color off. JSON, generated scripts, and
+redirected output stay plain.
+
+In Bash, run `source <(AID completion bash)` to enable Tab completion for
+the launcher and every tool. The [shell setup guide](docs/usage.md#shell-completion)
+also covers Zsh, Fish, and PowerShell.
 
 ## Use AID.diff
 
@@ -114,7 +125,18 @@ the available models, API access, and configuration overrides.
 
 ## Collect pull-request and review-queue evidence
 
+For a one-line answer, run `AID.pr PR_URL --has-findings --text`.
+An open thread or active change request gives you `Yes` without a model call.
+If review text needs interpretation, the [short check](docs/pr.md#quick-check)
+returns `Unknown` and suggests `--assess`.
+
+Before approving, run `AID.pr PR_URL --findings --text`. GitHub can show
+`APPROVED` while conversations remain open. The [findings view](docs/pr.md#before-approving)
+lists those threads with their locations, links, and reply status. It needs
+only GitHub access.
+
 ```sh
+AID.pr --repo OWNER/REPO --pr 42 --findings --text
 AID.pr --repo OWNER/REPO --pr 42 --json
 AID.pr --repo OWNER/REPO --pr 42 --assess --text
 AID.pr-delta --repo OWNER/REPO --pr 42 --text

@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"unicode"
+
+	"aid/internal/terminal"
 )
 
 func Render(report Report) ([]byte, bool, error) {
@@ -87,7 +88,9 @@ func WriteText(writer io.Writer, encoded []byte) error {
 	if err := json.Unmarshal(encoded, &report); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(writer, "AID.runtime: %s (complete=%v)\nTarget: %s\n", safeText(report.Status), report.Complete, safeText(report.Target.Path)); err != nil {
+	style := terminal.For(writer)
+	if _, err := fmt.Fprintf(writer, "%s %s (complete=%v)\nTarget: %s\n",
+		style.Title("AID.runtime:"), style.Status(report.Status), report.Complete, style.Accent(report.Target.Path)); err != nil {
 		return err
 	}
 	if report.ELF != nil {
@@ -96,17 +99,17 @@ func WriteText(writer io.Writer, encoded []byte) error {
 			omitted = "unknown"
 		}
 		if _, err := fmt.Fprintf(writer, "ELF: %s %d-bit %s %s\nInterpreter: %s [%s]\nNeeded: %d declared (%s omitted)\n",
-			safeText(report.ELF.Machine), report.ELF.Bitness, safeText(report.ELF.Endianness), safeText(report.ELF.Type),
-			safeText(emptyAs(report.ELF.Interpreter, "<not declared>")), safeText(report.ELF.InterpreterObservation),
+			terminal.Safe(report.ELF.Machine), report.ELF.Bitness, terminal.Safe(report.ELF.Endianness), terminal.Safe(report.ELF.Type),
+			terminal.Safe(emptyAs(report.ELF.Interpreter, "<not declared>")), style.Status(report.ELF.InterpreterObservation),
 			len(report.ELF.Needed), omitted); err != nil {
 			return err
 		}
 	}
-	if _, err := fmt.Fprintf(writer, "Host: %s", safeText(report.Host.Observation)); err != nil {
+	if _, err := fmt.Fprintf(writer, "Host: %s", style.Status(report.Host.Observation)); err != nil {
 		return err
 	}
 	if report.Host.Observation == "observed" {
-		if _, err := fmt.Fprintf(writer, " (%s/%s)", safeText(report.Host.OS), safeText(report.Host.Arch)); err != nil {
+		if _, err := fmt.Fprintf(writer, " (%s/%s)", terminal.Safe(report.Host.OS), terminal.Safe(report.Host.Arch)); err != nil {
 			return err
 		}
 	}
@@ -114,16 +117,16 @@ func WriteText(writer io.Writer, encoded []byte) error {
 		return err
 	}
 	for _, path := range report.Host.Paths {
-		if _, err := fmt.Fprintf(writer, "  %s: %s%s\n", safeText(path.Path), safeText(path.State), kindSuffix(path.Kind)); err != nil {
+		if _, err := fmt.Fprintf(writer, "  %s: %s%s\n", terminal.Safe(path.Path), style.Status(path.State), kindSuffix(path.Kind)); err != nil {
 			return err
 		}
 	}
 	if report.Issue != nil {
-		if _, err := fmt.Fprintf(writer, "Issue: %s: %s\n", safeText(report.Issue.Code), safeText(report.Issue.Message)); err != nil {
+		if _, err := fmt.Fprintf(writer, "%s %s: %s\n", style.Warning("Issue:"), terminal.Safe(report.Issue.Code), terminal.Safe(report.Issue.Message)); err != nil {
 			return err
 		}
 	}
-	_, err := fmt.Fprintln(writer, "Static facts only; dependency resolution and launch success remain unknown. Use --json for the evidence packet.")
+	_, err := fmt.Fprintln(writer, style.Muted("Static facts only; dependency resolution and launch success remain unknown. Use --json for the evidence packet."))
 	return err
 }
 
@@ -138,21 +141,5 @@ func kindSuffix(kind string) string {
 	if kind == "" {
 		return ""
 	}
-	return " (" + safeText(kind) + ")"
-}
-
-func safeText(value string) string {
-	result := make([]rune, 0, len(value))
-	for _, character := range value {
-		if unicode.IsControl(character) || isBidiControl(character) {
-			continue
-		}
-		result = append(result, character)
-	}
-	return string(result)
-}
-
-func isBidiControl(value rune) bool {
-	return value == '\u061c' || value == '\u200e' || value == '\u200f' ||
-		(value >= '\u202a' && value <= '\u202e') || (value >= '\u2066' && value <= '\u2069')
+	return " (" + terminal.Safe(kind) + ")"
 }

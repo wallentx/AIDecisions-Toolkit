@@ -17,10 +17,77 @@ AID.pr https://github.example/acme/service/pull/19 --hostname github.example
 
 `--dry-run` validates and previews the request without requiring `gh` or making an API call. The default output is JSON when stdout is piped and readable text on a terminal. Select a format explicitly with `--json` or `--text`.
 
+## Quick check
+
+```sh
+AID.pr https://github.com/OWNER/REPO/pull/42 --has-findings --text
+```
+
+| Answer | Meaning |
+| --- | --- |
+| Yes | A thread remains unresolved, a reviewer still requests changes, or the optional assessment found an outstanding fix, follow-up or question for the author. |
+| No | The check found no open threads or change requests, and no remaining review text needs action from the author. |
+| Unknown | The evidence changed, is incomplete, or includes feedback that still needs interpretation. |
+
+An approval can contain a nit. If the command suggests `--assess`, you can
+add it to let the configured Decisions provider check review bodies and
+ordinary PR comments. The check sends at most one request on an open PR.
+It skips the model when GitHub already establishes an open finding.
+You can use `--findings --text` separately to see the open threads and links.
+
+With `--json`, `has_findings` is `true`, `false`, or `null`. The result also
+includes `head_sha`, `reason`, and `model_requests`. Both definite answers
+exit 0. An unknown answer exits 3. The check skips files and CI, so a
+negative answer only covers review feedback.
+
+## Before approving
+
+```sh
+AID.pr https://github.com/OWNER/REPO/pull/42 --findings --text
+```
+
+Start with the head SHA and the unresolved count. GitHub can report
+`APPROVED` while a bot or a human still has open conversations. A review
+submitted as `COMMENTED` can contain serious findings. Follow each thread
+link and check the code at the captured head. An author reply and a resolved
+thread are separate facts.
+
+The text view shows UTC timestamps for thread openings and formal reviews.
+It groups review bodies by whether they have matching inline comments. A
+reviewer can approve with a separate nit even when all linked threads are
+resolved. Check the excerpts and links in both groups for requests. The
+current snapshot cannot reconstruct every past resolution or reopening.
+
+For automation, check completeness and the captured head before accepting
+a zero count. Set `expected_head` to the full commit SHA your reviewer
+inspected. This Bash example exits successfully only when the thread check
+passes for that commit.
+
+```bash
+set -o pipefail
+AID.pr --repo OWNER/REPO --pr 42 --findings --json |
+  jq -e --arg head "${expected_head:?Set the reviewed commit SHA}" '
+    .scope == "findings" and .complete == true and
+    .open_findings.complete == true and .open_findings.head_sha == $head and
+    .open_findings.counts.unresolved == 0
+  '
+```
+
+The command's own exit code 0 means collection succeeded, even with open
+threads. A passing thread check still leaves code review, review bodies,
+CI, and any other merge requirements to verify.
+
+`--findings` reads PR metadata twice and paginates reviews, review threads,
+and their comments. It returns `scope: "findings"`, review headers and
+`open_findings` excerpts. It skips changed files, CI, ordinary issue comments,
+and the Decisions provider. Use the full snapshot for complete conversation
+text, or `--assess` separately for model-assisted triage.
+
 ## Who needs to act next
 
 ```sh
 AID.pr --repo OWNER/REPO --pr 42 --assess --text
+AID.pr --repo OWNER/REPO --pr 42 --assess --verbose
 AID.pr --repo OWNER/REPO --pr 42 --assess --json | jq '.assessment'
 AID.pr --repo OWNER/REPO --pr 42 --assess --dry-run
 ```
@@ -36,6 +103,12 @@ thread, review or ordinary PR comment by ID and URL when available. The
 `classification` and `probability` describe the model's chosen category.
 A single review body receives one category, so check its text for additional
 requests. GitHub's formal `review_decision` is independent of that judgment.
+
+The `--assess --verbose` view shows the classification, short excerpt and
+link or ID for each retained item, including feedback with no pending action.
+It selects text output and makes no additional requests. An excerpt shows
+up to 180 characters. A clipping warning means the model received only
+part of the feedback or its reply context.
 
 | Owner | Evidence and suggested action |
 | --- | --- |
@@ -87,10 +160,13 @@ is someone else and review assignment is outstanding.
 
 One Decisions request covers up to 48 feedback items, with open threads first,
 then reviews and comments in reverse chronological order. The shared JSON
-input is capped at 48 KiB. Each text field uses at most 2,000 characters or
-`--text-limit`, whichever is smaller. The input includes untrusted review text,
+input is capped at 48 KiB. The `--text-limit` setting controls the number of
+characters per text field in both the report and the model input. The input includes untrusted review text,
 selected replies, up to three later author comments for context, and limited
 review metadata. It excludes PR descriptions, file patches and CI logs.
+When an item exceeds the remaining byte budget, AID drops older context
+before shortening the primary body. It marks the item as clipped and the
+assessment as incomplete. The byte limit includes JSON escaping.
 The model request count is zero for closed or merged PRs, unstable snapshots,
 empty batches and `--text-limit 0`.
 
@@ -105,7 +181,7 @@ Schema version 1 returns the reference, start/finish timestamps, global `complet
 
 | Section | Collected evidence |
 | --- | --- |
-| `pull_request` | PR metadata, including the current head and base identity |
+| `pull_request` | PR metadata, including the current head and base identity and label names |
 | `files` | Changed-file records, within GitHub's 3,000-file endpoint cap |
 | `checks` | Check runs for the exact start head SHA in both base and head repositories |
 | `statuses` | Commit statuses for that SHA in both repository scopes |
@@ -115,7 +191,16 @@ Schema version 1 returns the reference, start/finish timestamps, global `complet
 | `sources` | Per-source completeness, requests, item counts, safe errors, and limitations |
 | `freshness` | Start/end PR metadata comparison |
 
-The collector reads PR metadata at the beginning and end. `freshness` compares the repository, head and base SHAs and refs, `updatedAt`, state, draft state, and merged state. A matching comparison means the bounded metadata did not change during collection. It does not make separately fetched sources atomic.
+The collector reads PR metadata at the beginning and end. `freshness` compares the repository, head and base SHAs and refs, `updatedAt`, state, draft state, merged state, and label names. A matching comparison means the bounded metadata did not change during collection. It does not make separately fetched sources atomic.
+
+GitHub can finish calculating mergeability between those reads. A change in
+mergeability alone affects the full ownership assessment. The `--findings`
+and `--has-findings` checks still report review feedback for the same head.
+
+`pull_request.labels` contains sorted names, an empty array for an unlabeled PR,
+or `null` when GitHub omitted the field. Labels can lag behind events. AID displays
+them as hints and derives open counts and merge conflicts from GitHub's
+thread and mergeability fields. A change in label order alone has no effect.
 
 For fork PRs, checks and statuses include `observed_in` repository scopes. Records
 with matching nonempty node IDs are merged across repositories; numeric-only
@@ -156,6 +241,13 @@ A recognizable but changed outside-diff marker produces an `unrecognized`
 parse status and an incomplete view. `thread_match: unknown` means missing
 thread evidence or review associations prevent a definite match decision.
 
+The focused `--findings` view includes `matched_review_bodies` when reviews
+with inline comments also contain text. Its `counts.matched_bodies` counts
+those excerpts separately from unresolved threads. For a matched CodeRabbit
+review, the outside-diff section stays in `unthreaded_review_bodies` and
+the preceding text appears in `matched_review_bodies`. Full snapshots keep
+the original text in `reviews`.
+
 Review bodies can contain approvals, notices, or findings from earlier commits.
 Their presence is not an unresolved-thread count or a merge-blocking verdict;
 `state` and `commit` provide context for the agent to inspect them.
@@ -189,8 +281,8 @@ Configuration follows the suite precedence: a command-line option overrides `too
 
 | Option | Default | Purpose |
 | --- | ---: | --- |
-| `--max-output-bytes` | 128 KiB | Encoded JSON evidence budget, configurable up to 16 MiB; text is a summary of that bounded packet |
-| `--text-limit` | 4,000 | Characters retained from each text body |
+| `--max-output-bytes` | 1 MiB | The JSON report can use up to 16 MiB when configured. Text output summarizes the same bounded report. |
+| `--text-limit` | 8,000 | This limit applies to each body in the report and each feedback field sent with `--assess`. |
 | `--page-size` | 100 | Records requested per page |
 | `--max-pages` | 50 | Pages per source |
 | `--max-items` | 10,000 | Retained source items |
@@ -202,14 +294,26 @@ Configuration follows the suite precedence: a command-line option overrides `too
 `--help` includes the supported numeric ranges. An invalid bound names the
 option, its range, and the supplied value, with exit code 2.
 
-Every JSON result has `output.max_bytes`, `output.text_limit`, `output.truncated`, `output.omitted_items`, and `output.truncated_bodies`. Truncated output also includes `output.retry_hint`. If a body is clipped or final output exceeds its limit, the relevant source is marked incomplete and the command exits 3. Rerun with a larger appropriate limit when that evidence is necessary; evidence is collected again and may have changed, because the command does not cache or automatically widen collection.
+Existing configurations can override the defaults through `tools.pr.max_output_bytes`
+and `tools.pr.text_limit`. The `--dry-run` preview shows the effective limits.
+
+| Source limitation | How to inspect more evidence |
+| --- | --- |
+| `output_budget` | A larger `--max-output-bytes` keeps more of the collected report. |
+| `body_text_limit` or `feedback_clipped` | A larger `--text-limit` keeps more of each body. The assessment also limits the number of later author comments it includes. |
+| `model_input_limit` | The combined feedback exceeded 48 KiB. A smaller `--text-limit` can fit more items, or you can inspect the full GitHub evidence with `--json` without `--assess`. |
+
+The snapshot's `output` object records the applied limits, `truncated`,
+`omitted_items` and `truncated_bodies`. Truncated output includes `retry_hint`.
+The command exits 3 for incomplete evidence. A rerun collects fresh evidence
+and can observe changes to the PR.
 
 ## Exit codes
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Complete, stable snapshot returned |
-| 3 | Valid snapshot returned but it is incomplete, capped, or metadata drifted |
+| 0 | Complete, stable snapshot or a definite answer from `--has-findings` |
+| 3 | Incomplete, capped or changed evidence, or an unknown answer from `--has-findings` |
 | 2 | Invalid arguments or configuration |
 | 1 | Fatal source or output failure |
 

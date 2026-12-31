@@ -17,6 +17,7 @@ import (
 	"aid/internal/clilimits"
 	"aid/internal/config"
 	"aid/internal/github"
+	"aid/internal/terminal"
 
 	"golang.org/x/term"
 )
@@ -135,8 +136,13 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client, git
 	textOutput := flags.Bool("text", false, "emit a readable status summary")
 	cliLimits.Help(flags)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: AID.ci [options] https://github.com/OWNER/REPO/actions/runs/RUN[/attempts/N|/job/JOB]\n       AID.ci --repo OWNER/REPO --run RUN [--attempt N] [options]\n\nCollect bounded, read-only GitHub Actions evidence using gh authentication. No model call.\nExit 0: complete declared scope; 3: partial/capped/changed/ongoing; 2: usage; 1: fatal/output error.")
-		flags.PrintDefaults()
+		terminal.Help(stderr, `Usage: AID.ci [options] https://github.com/OWNER/REPO/actions/runs/RUN[/attempts/N|/job/JOB]
+       AID.ci --repo OWNER/REPO --run RUN [--attempt N] [options]
+
+Collect bounded, read-only GitHub Actions evidence using gh authentication. No model call.
+Exit 0: complete declared scope; 3: partial/capped/changed/ongoing; 2: usage; 1: fatal/output error.
+`)
+		terminal.PrintDefaults(flags)
 	}
 	if err := flags.Parse(interspersedFlags(flags, args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -292,7 +298,7 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client, git
 }
 
 func cliError(writer io.Writer, code int, message string) int {
-	fmt.Fprintln(writer, "AID.ci:", message)
+	fmt.Fprintln(writer, terminal.For(writer).Error("AID.ci:"), message)
 	return code
 }
 

@@ -350,7 +350,7 @@ func TestCLIVersion(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	var info map[string]string
-	if json.Unmarshal(out.Bytes(), &info) != nil || info["command"] != "AID.review-queue" || info["tool_version"] != "0.1.1" {
+	if json.Unmarshal(out.Bytes(), &info) != nil || info["command"] != "AID.review-queue" || info["tool_version"] != "0.1.2" {
 		t.Errorf("version = %s", &out)
 	}
 }
@@ -361,7 +361,7 @@ func TestTextOutputOneLinePerPR(t *testing.T) {
 		Items: []Item{
 			{Repo: "FarmGPU/fgpu_ansible", Number: 498, Kind: KindReReview, Delta: &Delta{HeadRelation: "rebased", Verdict: "unchanged",
 				CI: DeltaCI{Success: 8}, Complete: true}},
-			{Repo: "FarmGPU/x", Number: 2, Kind: KindNew, Author: "dev", Title: "Add thing"},
+			{Repo: "FarmGPU/x", Number: 2, Kind: KindNew, Author: "dev", Title: "Add\r\n \x1b\u202ething"},
 		}})
 	var out bytes.Buffer
 	if err := writeText(&out, result); err != nil {

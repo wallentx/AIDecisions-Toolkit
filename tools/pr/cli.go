@@ -17,6 +17,7 @@ import (
 	"aid/internal/clilimits"
 	"aid/internal/config"
 	"aid/internal/github"
+	"aid/internal/terminal"
 
 	"golang.org/x/term"
 )
@@ -59,7 +60,7 @@ func defaults() settings {
 	return settings{GH: "gh", Hostname: "github.com", PageSize: collection.PerPage, MaxPages: collection.MaxPages,
 		MaxItems: collection.MaxItems, MaxComments: collection.MaxTotalComments, MaxRequests: collection.MaxRequests,
 		MaxRetainedBytes: collection.MaxRetainedBytes, MaxResponseBytes: 8 << 20,
-		MaxOutputBytes: 128 << 10, TextLimit: 4000}
+		MaxOutputBytes: 1 << 20, TextLimit: 8000}
 }
 
 func Run(args []string, _ io.Reader, stdout, stderr io.Writer) int {
@@ -84,8 +85,11 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 	maxRetained := flags.Int("max-retained-bytes", initial.MaxRetainedBytes, "maximum normalized evidence retained during collection")
 	maxResponse := flags.Int64("max-response-bytes", initial.MaxResponseBytes, "maximum bytes per GitHub response")
 	maxOutput := flags.Int("max-output-bytes", initial.MaxOutputBytes, "maximum encoded JSON result bytes")
-	textLimit := flags.Int("text-limit", initial.TextLimit, "maximum Unicode characters per body; 0 omits body text")
+	textLimit := flags.Int("text-limit", initial.TextLimit, "maximum characters per body in reports and model input; 0 omits text")
 	assess := flags.Bool("assess", false, "assess who should act next on the pull request")
+	verbose := flags.Bool("verbose", false, "show review excerpts and classifications with --assess (implies --text)")
+	findings := flags.Bool("findings", false, "show unresolved threads and review decisions without a model")
+	hasFindings := flags.Bool("has-findings", false, "answer yes, no or unknown about outstanding review feedback")
 	provider := flags.String("provider", "", "Decisions provider override for --assess")
 	model := flags.String("model", "", "Decisions model override for --assess")
 	dryRun := flags.Bool("dry-run", false, "preview locally without running gh, loading credentials, or contacting a model")
@@ -94,18 +98,24 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 	textOutput := flags.Bool("text", false, "emit a readable status summary")
 	cliLimits.Help(flags)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, `Usage: AID.pr [options] https://github.com/OWNER/REPO/pull/NUMBER
+		terminal.Help(stderr, `Usage: AID.pr [options] https://github.com/OWNER/REPO/pull/NUMBER
        AID.pr --repo OWNER/REPO --pr NUMBER [options]
 
 AID.pr uses gh for read-only GitHub requests. By default it makes no model calls.
+Use --findings --text before approval to inspect open threads and their links.
+Use --has-findings for a short answer. Add --assess to check review prose when needed.
+Use --assess --verbose to see the feedback behind each action.
 With --assess, it may also check the author's repository permission. For open PRs
 with review activity, it sends review metadata and excerpts from reviews,
 comments, and replies to the selected provider in at most one request.
 The --text-limit 0 option disables model requests.
 You can select a provider and model with AID -c or --provider and --model.
 
-Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
-		flags.PrintDefaults()
+Exit 0: complete evidence or a definite Yes or No from --has-findings.
+Exit 3: incomplete, capped or changed evidence, or an Unknown answer.
+Exit 2: usage error. Exit 1: fatal error.
+`)
+		terminal.PrintDefaults(flags)
 	}
 	if err := flags.Parse(interspersedFlags(flags, args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -132,6 +142,12 @@ Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
 	flags.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 	if !*assess && (visited["provider"] || visited["model"]) {
 		return cliError(stderr, 2, "--provider and --model require --assess")
+	}
+	if *findings && (*assess || *hasFindings) {
+		return cliError(stderr, 2, "--findings cannot be combined with --assess or --has-findings")
+	}
+	if *verbose && (!*assess || *hasFindings || *jsonOutput) {
+		return cliError(stderr, 2, "--verbose requires --assess and cannot be combined with --has-findings or --json")
 	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
@@ -199,7 +215,7 @@ Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
 	if err != nil {
 		return cliError(stderr, 2, "use a valid HTTPS PR URL matching --hostname, or --repo OWNER/REPO --pr NUMBER")
 	}
-	opts := Options{Assess: *assess, PerPage: *pageSize, MaxPages: *maxPages, MaxItems: *maxItems, MaxTotalComments: *maxComments, MaxRequests: *maxRequests, MaxRetainedBytes: *maxRetained}
+	opts := Options{Assess: *assess, FindingsOnly: *findings, HasFindings: *hasFindings, PerPage: *pageSize, MaxPages: *maxPages, MaxItems: *maxItems, MaxTotalComments: *maxComments, MaxRequests: *maxRequests, MaxRetainedBytes: *maxRetained}
 	if *dryRun {
 		preview := struct {
 			SchemaVersion int                `json:"schema_version"`
@@ -209,12 +225,19 @@ Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
 			Timeout       float64            `json:"timeout_seconds"`
 			Limits        map[string]int64   `json:"limits"`
 			Assessment    map[string]any     `json:"assessment,omitempty"`
+			Scope         string             `json:"scope,omitempty"`
 		}{1, "dry-run", ref, true, *timeout, map[string]int64{
 			"page_size": int64(*pageSize), "max_pages": int64(*maxPages), "max_items": int64(*maxItems),
 			"max_comments": int64(*maxComments), "max_requests": int64(*maxRequests),
 			"max_retained_bytes": int64(*maxRetained), "max_response_bytes": *maxResponse,
 			"max_output_bytes": int64(*maxOutput), "text_limit": int64(*textLimit),
-		}, nil}
+		}, nil, ""}
+		if *findings {
+			preview.Scope = "findings"
+		}
+		if *hasFindings {
+			preview.Scope = "has_findings"
+		}
 		if *assess {
 			maxModelRequests := 1
 			input := "The provider receives review metadata and excerpts from reviews, comments, and replies."
@@ -224,7 +247,10 @@ Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
 			}
 			preview.Assessment = map[string]any{
 				"provider": common.Provider, "model": common.Model, "max_model_requests": maxModelRequests,
-				"input": input, "optional_github_lookup": SourceAuthorPermission,
+				"input": input,
+			}
+			if !*hasFindings {
+				preview.Assessment["optional_github_lookup"] = SourceAuthorPermission
 			}
 		}
 		if err := json.NewEncoder(stdout).Encode(preview); err != nil {
@@ -238,17 +264,10 @@ Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
 	defer cancel()
 	api := newAPI(github.Client{Executable: *gh, Host: ref.Host, MaxResponseBytes: *maxResponse})
 	snapshot := Collect(ctx, api, ref, opts)
-	if *assess {
-		assessPR(ctx, &snapshot, common, *textLimit)
-	}
-	encoded, complete, err := render(snapshot, *maxOutput, *textLimit)
-	if err != nil {
-		return cliError(stderr, 1, "cannot encode evidence within output budget; increase --max-output-bytes")
-	}
 	format := common.Output
 	if *jsonOutput {
 		format = "json"
-	} else if *textOutput {
+	} else if *textOutput || *verbose {
 		format = "text"
 	} else if format == "auto" {
 		format = "json"
@@ -256,8 +275,19 @@ Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
 			format = "text"
 		}
 	}
+	if *hasFindings {
+		result := checkFindings(ctx, snapshot, common, *assess, *textLimit)
+		return result.write(stdout, stderr, format)
+	}
+	if *assess {
+		assessPR(ctx, &snapshot, common, *textLimit)
+	}
+	encoded, complete, err := render(snapshot, *maxOutput, *textLimit)
+	if err != nil {
+		return cliError(stderr, 1, "cannot encode evidence within output budget; increase --max-output-bytes")
+	}
 	if format == "text" {
-		err = writeText(stdout, encoded)
+		err = writeText(stdout, encoded, *verbose)
 	} else {
 		_, err = stdout.Write(encoded)
 	}
@@ -271,7 +301,7 @@ Exit 0: complete; 3: incomplete/capped/changed; 2: usage; 1: fatal error.`)
 }
 
 func cliError(w io.Writer, code int, message string) int {
-	fmt.Fprintln(w, "AID.pr:", message)
+	fmt.Fprintln(w, terminal.For(w).Error("AID.pr:"), message)
 	return code
 }
 

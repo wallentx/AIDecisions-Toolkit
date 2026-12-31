@@ -18,6 +18,7 @@ import (
 
 	"aid/internal/buildinfo"
 	"aid/internal/catalog"
+	"aid/internal/terminal"
 )
 
 type operation struct {
@@ -355,8 +356,18 @@ func planProviderMCP(
 }
 
 func showPlan(out io.Writer, p plan) {
+	style := terminal.For(out)
 	for _, op := range p.Operations {
-		fmt.Fprintf(out, "%s  %s\n", op.Action, op.Path)
+		paint := style.Accent
+		switch op.Action {
+		case "install":
+			paint = style.Success
+		case "remove":
+			paint = style.Warning
+		case "update":
+			paint = style.Flag
+		}
+		fmt.Fprintf(out, "%s  %s\n", paint(op.Action), terminal.Safe(op.Path))
 	}
 	if len(p.Operations) == 0 {
 		fmt.Fprintln(out, "Skills and MCP configuration already match the selection.")

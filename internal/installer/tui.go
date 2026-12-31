@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"aid/internal/catalog"
+	"aid/internal/terminal"
 	"golang.org/x/term"
 )
 
@@ -233,7 +234,7 @@ func (s *screen) render(out io.Writer, width, height int) bool {
 		line(shorten(s.Message, width-1))
 	}
 	fmt.Fprint(out, "\x1b[H\x1b[2J")
-	color := os.Getenv("NO_COLOR") == ""
+	style := terminal.For(out)
 	for i, text := range lines[:min(len(lines), height)] {
 		text = strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) {
@@ -248,8 +249,10 @@ func (s *screen) render(out io.Writer, width, height int) bool {
 		if i != 0 {
 			fmt.Fprint(out, "\r\n")
 		}
-		if color && (i == 0 || strings.HasPrefix(text, ">")) {
-			text = "\x1b[1;36m" + text + "\x1b[0m"
+		if i == 0 {
+			text = style.Title(text)
+		} else if strings.HasPrefix(text, ">") {
+			text = style.Flag(text)
 		}
 		fmt.Fprint(out, text)
 	}

@@ -49,7 +49,7 @@ func TestOpenFindingsAllAuthorsAndExactLocations(t *testing.T) {
 	if !got.Complete || !source.Complete || source.Requests != 0 || source.CapturedAt == "" {
 		t.Fatalf("incomplete: %+v %+v", got, source)
 	}
-	if len(got.UnresolvedThreads) != 3 || got.Counts != (FindingCounts{Bot: 2, Human: 1, Outdated: 1, UnthreadedBodies: 2}) {
+	if len(got.UnresolvedThreads) != 3 || got.Counts != (FindingCounts{Unresolved: 3, Bot: 2, Human: 1, Outdated: 1, UnthreadedBodies: 2}) {
 		t.Fatalf("counts/threads: %+v", got)
 	}
 	first := got.UnresolvedThreads[0]

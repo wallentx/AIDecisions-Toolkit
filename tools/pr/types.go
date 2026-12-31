@@ -34,6 +34,8 @@ type API interface {
 // the defaults. Positive values are hard limits and are never raised.
 type Options struct {
 	Assess           bool
+	FindingsOnly     bool
+	HasFindings      bool
 	PerPage          int
 	MaxPages         int
 	MaxItems         int
@@ -56,6 +58,7 @@ func DefaultOptions() Options {
 
 // Snapshot is normalized evidence plus per-source completeness and freshness.
 type Snapshot struct {
+	Scope         string                     `json:"scope,omitempty"`
 	SchemaVersion int                        `json:"schema_version"`
 	Reference     github.PullRequest         `json:"reference"`
 	StartedAt     time.Time                  `json:"started_at"`
@@ -75,6 +78,7 @@ type Snapshot struct {
 }
 
 type Metadata struct {
+	Labels              []string  `json:"labels"`
 	ID                  int64     `json:"id"`
 	NodeID              string    `json:"node_id"`
 	Number              int       `json:"number"`

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"aid/internal/prdelta"
+	"aid/internal/terminal"
 )
 
 // render encodes the result within maxBytes. Items are trimmed from the tail;
@@ -58,17 +60,19 @@ func render(result Result, maxBytes int) ([]byte, Result, error) {
 
 // writeText prints one line per pull request.
 func writeText(w io.Writer, result Result) error {
+	style := terminal.For(w)
 	var b strings.Builder
 	scope := "all visible repositories"
 	if len(result.Scope.Owners) > 0 {
 		scope = strings.Join(result.Scope.Owners, ", ")
 	}
-	fmt.Fprintf(&b, "AID.review-queue reviewer %s; scope %s (%s)\n", orDash(result.Reviewer), scope, result.Scope.Source)
+	fmt.Fprintf(&b, "%s reviewer %s; scope %s (%s)\n", style.Title("AID.review-queue"),
+		terminal.Safe(orDash(result.Reviewer)), terminal.Safe(scope), terminal.Safe(result.Scope.Source))
 	s := result.Summary
 	if result.Sources.Search.Status != StatusOK {
-		fmt.Fprintf(&b, "search failed: %s\n", result.Sources.Search.Status)
+		fmt.Fprintf(&b, "%s %s\n", style.Error("search failed:"), terminal.Safe(result.Sources.Search.Status))
 	} else if s.Total == 0 {
-		fmt.Fprintln(&b, "no open pull requests are waiting on this reviewer")
+		fmt.Fprintln(&b, style.Success("no open pull requests are waiting on this reviewer"))
 	} else {
 		fmt.Fprintf(&b, "%d waiting: %d new, %d re-review (%d unchanged)", s.Total, s.New, s.ReReview, s.ReReviewUnchanged)
 		if s.Unknown > 0 {
@@ -77,33 +81,34 @@ func writeText(w io.Writer, result Result) error {
 		fmt.Fprintln(&b)
 	}
 	for _, item := range result.Items {
-		fmt.Fprintf(&b, "%s#%d %s\n", item.Repo, item.Number, itemText(item))
+		ref := fmt.Sprintf("%s#%d", item.Repo, item.Number)
+		fmt.Fprintf(&b, "%s %s\n", style.Accent(ref), itemText(style, item))
 	}
 	if result.Output != nil && result.Output.OmittedItems > 0 {
-		fmt.Fprintf(&b, "... %d more omitted by the output budget\n", result.Output.OmittedItems)
+		fmt.Fprintln(&b, style.Warning(fmt.Sprintf("... %d more omitted by the output budget", result.Output.OmittedItems)))
 	}
 	if len(result.Warnings) > 0 {
-		fmt.Fprintf(&b, "warnings: %s\n", strings.Join(result.Warnings, ", "))
+		fmt.Fprintf(&b, "%s %s\n", style.Warning("warnings:"), terminal.Safe(strings.Join(result.Warnings, ", ")))
 	}
-	fmt.Fprintf(&b, "complete: %v\n", result.Complete)
+	fmt.Fprintf(&b, "complete: %s\n", style.Status(strconv.FormatBool(result.Complete)))
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
-func itemText(item Item) string {
+func itemText(style terminal.Style, item Item) string {
 	head := map[string]string{KindNew: "new", KindReReview: "re-review"}[item.Kind]
 	if head == "" {
-		head = "unknown"
+		head = style.Warning("unknown")
 	}
 	if item.Draft {
-		head += " (draft)"
+		head += style.Muted(" (draft)")
 	}
 	var detail []string
 	switch delta := item.Delta; {
 	case item.Kind == KindReReview && delta == nil:
-		detail = append(detail, "delta skipped")
+		detail = append(detail, style.Muted("delta skipped"))
 	case delta != nil:
-		detail = append(detail, delta.HeadRelation, "diff "+verdictText(delta.Verdict))
+		detail = append(detail, terminal.Safe(delta.HeadRelation), "diff "+style.Status(verdictText(delta.Verdict)))
 		if delta.ChangedFiles > 0 {
 			detail = append(detail, fmt.Sprintf("%d files changed", delta.ChangedFiles))
 		}
@@ -113,10 +118,10 @@ func itemText(item Item) string {
 		}
 		detail = append(append(detail, threads), ciText(delta.CI)...)
 		if !delta.Complete {
-			detail = append(detail, "delta incomplete")
+			detail = append(detail, style.Warning("delta incomplete"))
 		}
 	default:
-		detail = append(detail, "by "+orDash(item.Author)+": "+item.Title)
+		detail = append(detail, "by "+terminal.Safe(orDash(item.Author))+": "+terminal.Safe(item.Title))
 	}
 	return head + " " + strings.Join(detail, ", ")
 }

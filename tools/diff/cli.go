@@ -7,19 +7,21 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
-	"sort"
+	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"aid/internal/bounded"
 	"aid/internal/buildinfo"
 	"aid/internal/config"
 	"aid/internal/decisions"
+	"aid/internal/terminal"
 
 	"golang.org/x/term"
 )
@@ -51,8 +53,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, transport *ht
 	timeout := flags.Float64("timeout", 30, "request deadline in seconds")
 	showVersion := flags.Bool("version", false, "print tool and suite release versions")
 	flags.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: AID.diff [options]\n\nEvaluate a diff using configurable Decisions API checks.\nProviders: %s.\nSelect a provider and model with AID -c or --provider and --model.\nLive requests send the diff and context to the selected provider; --dry-run previews locally.\nCredentials: %s, then provider api_key_file in suite config.\nOutput defaults to JSON for pipes and agents, or a table in a terminal.\n\n", providerList, envList)
-		flags.PrintDefaults()
+		terminal.Help(stderr, fmt.Sprintf(`Usage: AID.diff [options]
+
+Evaluate a diff using configurable Decisions API checks.
+Providers: %s.
+Select a provider and model with AID -c or --provider and --model.
+Live requests send the diff and context to the selected provider; --dry-run previews locally.
+Credentials: %s, then provider api_key_file in suite config.
+Output defaults to JSON for pipes and agents, or a table in a terminal.
+`, providerList, envList))
+		terminal.PrintDefaults(flags)
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -73,7 +83,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, transport *ht
 				"command": "AID.diff", "tool_version": toolVersion, "release_version": buildinfo.Version,
 			})
 		}
-		fmt.Fprintf(stdout, "AID.diff %s (AID release %s)\n", toolVersion, buildinfo.Version)
+		fmt.Fprintf(stdout, "%s %s (AID release %s)\n", terminal.For(stdout).Title("AID.diff"), toolVersion, buildinfo.Version)
 		return 0
 	}
 	cfg, err := config.Load(*configFile)
@@ -241,22 +251,32 @@ func readStagedDiff() ([]byte, error) {
 }
 
 func printTable(stdout io.Writer, answers map[string]decisions.Answer) error {
-	out := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(out, "CHECK\tPROBABILITY")
-	names := make([]string, 0, len(answers))
-	for name := range answers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	style := terminal.For(stdout)
+	// The column width excludes ANSI sequences in the header.
+	width := len("CHECK")
+	type row struct{ label, value string }
+	rows := make([]row, 0, len(answers))
+	for _, name := range slices.Sorted(maps.Keys(answers)) {
+		label := terminal.Safe(name)
+		width = max(width, utf8.RuneCountInString(label))
 		answer := answers[name]
+		var value string
 		if answer.Type == decisions.AnswerRefusal {
-			fmt.Fprintf(out, "%s\tUNANSWERED (refusal)\n", name)
+			value = style.Warning("UNANSWERED (refusal)")
 		} else {
-			fmt.Fprintf(out, "%s\t%.1f%%\n", name, *answer.Probability*100)
+			value = style.Accent(fmt.Sprintf("%.1f%%", *answer.Probability*100))
+		}
+		rows = append(rows, row{label, value})
+	}
+	if _, err := fmt.Fprintln(stdout, style.Title(fmt.Sprintf("%-*s  PROBABILITY", width, "CHECK"))); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err := fmt.Fprintf(stdout, "%-*s  %s\n", width, row.label, row.value); err != nil {
+			return err
 		}
 	}
-	return out.Flush()
+	return nil
 }
 
 func isTerminal(stream any) bool {
@@ -274,6 +294,6 @@ func printJSON(stdout, stderr io.Writer, value any) int {
 }
 
 func fail(stderr io.Writer, code int, err error) int {
-	fmt.Fprintln(stderr, "error:", err)
+	fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), err)
 	return code
 }

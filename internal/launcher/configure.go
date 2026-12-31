@@ -14,6 +14,7 @@ import (
 
 	"aid/internal/config"
 	"aid/internal/decisions"
+	"aid/internal/terminal"
 	"golang.org/x/term"
 )
 
@@ -26,11 +27,11 @@ It uses AID_CONFIG or the XDG config file by default. Enter q to cancel.
 
 func configure(path string, args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprint(stdout, configHelp)
+		terminal.Help(stdout, configHelp)
 		return 0
 	}
 	if len(args) != 0 {
-		fmt.Fprint(stderr, configHelp)
+		terminal.Help(stderr, configHelp)
 		return 2
 	}
 	if stdin == nil || !term.IsTerminal(int(stdin.Fd())) {
@@ -40,7 +41,7 @@ func configure(path string, args []string, stdin *os.File, stdout, stderr io.Wri
 	if err != nil {
 		return fail(stderr, err)
 	}
-	menu := configMenu{in: bufio.NewScanner(stdin), out: stderr, editor: editor}
+	menu := configMenu{style: terminal.For(stderr), in: bufio.NewScanner(stdin), out: stderr, editor: editor}
 	err = menu.run()
 	if errors.Is(err, errCancelled) {
 		fmt.Fprintln(stdout, "Configuration cancelled.")
@@ -59,6 +60,7 @@ func configure(path string, args []string, stdin *os.File, stdout, stderr io.Wri
 }
 
 type configMenu struct {
+	style          terminal.Style
 	in             *bufio.Scanner
 	out            io.Writer
 	editor         *config.Editor
@@ -70,7 +72,7 @@ var errCancelled = errors.New("configuration cancelled")
 
 func (m *configMenu) ask(prompt string) (string, error) {
 	for {
-		if _, err := fmt.Fprint(m.out, prompt+" > "); err != nil {
+		if _, err := fmt.Fprint(m.out, prompt+m.style.Flag(" > ")); err != nil {
 			return "", err
 		}
 		if !m.in.Scan() {
@@ -92,13 +94,13 @@ func (m *configMenu) ask(prompt string) (string, error) {
 
 func (m *configMenu) chooseProvider() error {
 	providers := decisions.Providers()
-	fmt.Fprintln(m.out, "\n    Provider       Decisions API")
+	fmt.Fprintln(m.out, "\n"+m.style.Title("    Provider       Decisions API"))
 	for i, p := range providers {
 		mark := " "
 		if string(p.ID) == m.opts.Provider {
 			mark = "*"
 		}
-		fmt.Fprintf(m.out, "%s %2d  %-12s  %s\n", mark, i+1, p.ID, p.DisplayName)
+		fmt.Fprintf(m.out, "%s  %s  %s\n", m.style.Flag(fmt.Sprintf("%s %2d", mark, i+1)), m.style.Accent(fmt.Sprintf("%-12s", p.ID)), p.DisplayName)
 	}
 	prompt := "Provider number or ID"
 	if m.opts.Provider != "" {
@@ -132,9 +134,9 @@ func (m *configMenu) chooseProvider() error {
 
 func (m *configMenu) chooseModel() error {
 	choices := decisions.ModelPresets(decisions.Provider(m.opts.Provider))
-	fmt.Fprintf(m.out, "\nModels for %s\n", m.opts.Provider)
+	fmt.Fprintln(m.out, "\n"+m.style.Title("Models for "+m.opts.Provider))
 	for i, id := range choices {
-		fmt.Fprintf(m.out, "  %2d  %s\n", i+1, id)
+		fmt.Fprintf(m.out, "  %s  %s\n", m.style.Flag(fmt.Sprintf("%2d", i+1)), id)
 	}
 	for {
 		prompt := "Model ID"
@@ -167,7 +169,7 @@ func (m *configMenu) chooseModel() error {
 }
 
 func (m *configMenu) showSettings(info decisions.ProviderInfo) error {
-	fmt.Fprintln(m.out, "\nDecisions settings")
+	fmt.Fprintln(m.out, "\n"+m.style.Title("Decisions settings"))
 	fmt.Fprintf(m.out, "  [p] Provider       %s\n  [m] Model          %q\n", info.ID, m.opts.Model)
 	keyPath := "(none)"
 	if m.opts.APIKeyFile != "" {
@@ -198,7 +200,7 @@ func (m *configMenu) showSettings(info decisions.ProviderInfo) error {
 	if m.editor.HasPROverrides() {
 		fmt.Fprintln(m.out, "      AID.pr --assess will keep its tools.pr overrides.")
 	}
-	_, err := fmt.Fprintln(m.out, "\n  [s] Save settings    [q] Cancel")
+	_, err := fmt.Fprintln(m.out, "\n  "+m.style.Success("[s] Save settings")+"    "+m.style.Muted("[q] Cancel"))
 	return err
 }
 
@@ -211,7 +213,7 @@ func (m *configMenu) run() error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(m.out, "AID / Decisions     %q\n", m.editor.Config.Path)
+	fmt.Fprintf(m.out, "%s     %q\n", m.style.Title("AID / Decisions"), m.editor.Config.Path)
 	if current == "" || m.opts.Model == "" {
 		fmt.Fprintln(m.out, "Select a Decisions provider and model. Enter q at any prompt to cancel.")
 	} else {
