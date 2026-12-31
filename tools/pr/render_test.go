@@ -115,7 +115,7 @@ func TestBodyReclippingKeepsOriginalLength(t *testing.T) {
 	value := map[string]any{"body": "abcdefgh"}
 	clipBodies(value, 4)
 	clipBodies(value, 0)
-	if value["body_chars"] != 8 || value["body"] != "" || countTruncatedBodies(value) != 1 {
+	if value["body_chars"] != 8 || value["body"] != "" || countTruncated(value, "body_truncated") != 1 {
 		t.Fatalf("reclipped body = %#v", value)
 	}
 }

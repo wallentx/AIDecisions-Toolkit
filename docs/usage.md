@@ -4,6 +4,27 @@ Configuration lives at `${XDG_CONFIG_HOME:-~/.config}/AID/config.yml`. AID also
 accepts `AID_CONFIG` or `--config PATH`. Initialization creates a default file
 if none exists, and existing configuration files are preserved.
 
+## Shell completion
+
+Keep `AID` on your `PATH`. Each script registers the launcher and all seven
+tools. Completion uses local command metadata, so pressing Tab makes no API
+calls. For example, type `AID.diff --provider gemini --model ` and press Tab
+to see Gemini model IDs.
+
+Run the matching command in your shell, or add it to the indicated startup
+file to load completions in future sessions.
+
+| Shell | Command | Startup file |
+| --- | --- | --- |
+| Bash | `source <(AID completion bash)` | `~/.bashrc` |
+| Zsh | `source <(AID completion zsh)` | `~/.zshrc`, after `compinit` |
+| Fish | `AID completion fish \| source` | `~/.config/fish/config.fish` |
+| PowerShell | `AID completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
+The launcher also accepts `--completion`. Set `NO_COLOR=1` or `TERM=dumb`
+to disable colors. AID checks each stream independently, so redirecting a
+report keeps it plain while diagnostics can still use color in the terminal.
+
 ## Choosing a provider
 
 A fresh installation has no Decisions provider or model selected. Run `AID -c`

@@ -8,9 +8,23 @@ description: Collect bounded, read-only GitHub pull request evidence before revi
 Use this tool when a PR needs current, structured GitHub evidence. It uses the installed `gh` authentication and makes read-only API requests only. Ordinary collection runs without a model.
 
 ```sh
+{{AID_COMMAND}} --repo OWNER/REPO --pr 42 --findings --text
 {{AID_COMMAND}} --repo OWNER/REPO --pr 42 --json
 {{AID_COMMAND}} https://github.com/OWNER/REPO/pull/42 --text
 ```
+
+For a quick check, `--has-findings --text` prints Yes, No or Unknown.
+The JSON field `has_findings` is null for Unknown (exit 3). An open thread
+or active change request gives a definite Yes without a model. If review
+text needs interpretation, `--has-findings --assess` can check it with the
+configured provider when sharing that text is appropriate.
+
+Before approval, check `--findings --json` for a complete snapshot, a matching
+reviewed head SHA, and `open_findings.counts.unresolved`. An exit code of 0
+or GitHub's `APPROVED` decision can coexist with open threads. Inspect each
+unresolved thread and any separate review bodies before recommending approval.
+Labels are hints. This focused view skips files, CI and ordinary PR comments.
+Use the full snapshot to check those sources.
 
 When the user asks who needs to act, `--assess --text` summarizes owners and
 actions, and `--assess --json` includes `assessment.items` with evidence links.

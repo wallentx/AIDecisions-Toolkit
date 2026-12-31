@@ -18,6 +18,7 @@ import (
 	"aid/internal/buildinfo"
 	"aid/internal/clilimits"
 	"aid/internal/config"
+	"aid/internal/terminal"
 )
 
 var cliLimits = clilimits.Table{
@@ -96,8 +97,13 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.Bool("json", true, "JSON output (always enabled for evidence)")
 	cliLimits.Help(flags)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: AID.discover [--all-projects] [--days 365]\n       AID.discover --snapshot ID --evidence GROUP_OR_RECORD_ID\n\nPrepare bounded evidence for the current agent; no model call or API key.\nHistory is read through Reflect or an explicit normalized JSON input.")
-		flags.PrintDefaults()
+		terminal.Help(stderr, `Usage: AID.discover [--all-projects] [--days 365]
+       AID.discover --snapshot ID --evidence GROUP_OR_RECORD_ID
+
+Prepare bounded evidence for the current agent; no model call or API key.
+History is read through Reflect or an explicit normalized JSON input.
+`)
+		terminal.PrintDefaults(flags)
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -231,7 +237,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 
 	} else {
-		fmt.Fprintln(stderr, "Preparing discovery evidence...")
+		fmt.Fprintln(stderr, terminal.For(stderr).Accent("Preparing discovery evidence..."))
 		bundle, cache, err = Load(ctx, SourceOptions{Input: *input, Reflect: *reflectPath, Provider: *provider, Project: *project, Days: *days, AllProjects: *allProjects, CacheDir: *cacheDir, CacheTTL: *cacheTTL, Timeout: time.Duration(*timeout * float64(time.Second)), Refresh: *refresh, NoCache: *noCache, MaxInputBytes: opts.MaxInputBytes, MaxRecords: opts.MaxRecords, MaxRecordBytes: opts.MaxRecordBytes}, stdin)
 	}
 	if err != nil {
@@ -288,6 +294,6 @@ func emitJSON(stdout, stderr io.Writer, v any) int {
 	return 0
 }
 func cliError(stderr io.Writer, code int, message string) int {
-	fmt.Fprintln(stderr, "error:", message)
+	fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), message)
 	return code
 }

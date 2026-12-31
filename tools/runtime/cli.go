@@ -17,6 +17,7 @@ import (
 	"aid/internal/buildinfo"
 	"aid/internal/clilimits"
 	"aid/internal/config"
+	"aid/internal/terminal"
 
 	"golang.org/x/term"
 )
@@ -55,8 +56,13 @@ func Run(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	showVersion := flags.Bool("version", false, "print tool and suite versions")
 	cliLimits.Help(flags)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: AID.runtime [options] FILE\n       AID.runtime --file FILE [options]\n\nCollect bounded static facts for one Linux/Android AArch64 ELF executable or shared object. The target is never executed.\nExit 0: complete supported facts; 3: valid unsupported/malformed/incomplete evidence; 2: usage/config/manifest; 1: fatal/output error.")
-		flags.PrintDefaults()
+		terminal.Help(stderr, `Usage: AID.runtime [options] FILE
+       AID.runtime --file FILE [options]
+
+Collect bounded static facts for one Linux/Android AArch64 ELF executable or shared object. The target is never executed.
+Exit 0: complete supported facts; 3: valid unsupported/malformed/incomplete evidence; 2: usage/config/manifest; 1: fatal/output error.
+`)
+		terminal.PrintDefaults(flags)
 	}
 	if err := flags.Parse(interspersedFlags(flags, args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -181,7 +187,7 @@ func Run(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 }
 
 func cliError(writer io.Writer, code int, message string) int {
-	fmt.Fprintln(writer, "AID.runtime:", message)
+	fmt.Fprintln(writer, terminal.For(writer).Error("AID.runtime:"), message)
 	return code
 }
 

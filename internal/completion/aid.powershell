@@ -1,0 +1,35 @@
+Register-ArgumentCompleter -Native -CommandName @COMMANDS@ -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $words = @(
+        foreach ($element in $commandAst.CommandElements) {
+            if ($element.Extent.EndOffset -ge $cursorPosition) {
+                # PowerShell only replaces the word after the last comma.
+                if ($element.Extent.Text -like '--provider=*,*') { '--provider' }
+                break
+            }
+            $element.Extent.Text.Trim('"', "'")
+        }
+    )
+    # Legacy native argument passing drops empty strings.
+    $current = $wordToComplete
+    if (!$current -and ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy')) {
+        $current = '""'
+    }
+    $candidates = @(AID __complete @words "$current" 2>$null)
+    foreach ($candidate in $candidates) {
+        if ($candidate -in ':dir', ':file') {
+            $prefix = ''
+            if ($wordToComplete -match '^(-[^=]+=)(.*)$') {
+                $prefix = $Matches[1]
+                $wordToComplete = $Matches[2]
+            }
+            foreach ($path in [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)) {
+                if ($candidate -eq ':dir' -and $path.ResultType -ne 'ProviderContainer') { continue }
+                [System.Management.Automation.CompletionResult]::new($prefix + $path.CompletionText,
+                    $path.ListItemText, $path.ResultType, $path.ToolTip)
+            }
+        } else {
+            [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate)
+        }
+    }
+}

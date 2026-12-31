@@ -18,10 +18,12 @@ import (
 	"aid/internal/builder"
 	"aid/internal/buildinfo"
 	"aid/internal/catalog"
+	"aid/internal/completion"
 	"aid/internal/config"
 	"aid/internal/installer"
 	"aid/internal/intake"
 	"aid/internal/mcp"
+	"aid/internal/terminal"
 	"aid/internal/update"
 )
 
@@ -29,14 +31,20 @@ const help = `AID - small tools for recurring agent tasks
 
 Usage: AID ACTION [options]
 
-  -b, --build    Print the agent-driven new-tool intake template
-  -v, --version Show suite and individual executable versions
-  -l, --list    List tools and their descriptions
-  -c, --config  Choose a Decisions provider and model, and edit suite defaults
-  -i, --init    Install/manage agent skills and MCP in a provider picker
-  -u, --update  Fetch the latest GitHub release and build it locally
-      --mcp     Serve tool collectors to an MCP client over stdio
-  -h, --help    Show this help
+Commands:
+  -b, --build       Print the new-tool intake template
+  -v, --version     Show suite and individual executable versions
+  -l, --list        List tools and their descriptions
+  -c, --config      Choose a Decisions provider and model, and edit suite defaults
+  -i, --init        Install/manage agent skills and MCP in a provider picker
+  -u, --update      Fetch the latest GitHub release and build it locally
+      --mcp         Serve tool collectors to an MCP client over stdio
+  completion SHELL  Generate Bash, Zsh, Fish or PowerShell completions
+  -h, --help        Show this help
+
+Examples:
+  AID.pr https://github.com/OWNER/REPO/pull/42 --findings --text
+  AID completion bash
 
 Use --json with --list/--version for structured output.
 Use AID --init --help or AID --update --help for action options.
@@ -47,8 +55,12 @@ To compile this checkout: go run ./cmd/aid-build
 
 func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprint(stdout, help)
+		terminal.Help(stdout, help)
 		return 0
+	}
+	// Completion words may themselves be launcher options.
+	if args[0] == "__complete" {
+		return completion.Complete(args[1:], stdout)
 	}
 	if args[0] == "__replace" {
 		return update.RunReplace(args[1:], stdout, stderr)
@@ -64,7 +76,7 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--config" {
 			if i+1 == len(args) || args[i+1] == "" {
-				fmt.Fprintln(stderr, "error: --config needs a path")
+				fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), "--config needs a path")
 				return 2
 			}
 			i++
@@ -74,7 +86,7 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		if strings.HasPrefix(args[i], "--config=") {
 			configPath = strings.TrimPrefix(args[i], "--config=")
 			if configPath == "" {
-				fmt.Fprintln(stderr, "error: --config needs a path")
+				fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), "--config needs a path")
 				return 2
 			}
 			continue
@@ -82,19 +94,21 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		rest = append(rest, args[i])
 	}
 	if len(rest) == 0 {
-		fmt.Fprintln(stderr, "error: choose an AID action")
+		fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), "choose an AID action")
 		return 2
 	}
 	action, actionArgs := rest[0], rest[1:]
 	switch action {
+	case "completion", "--completion":
+		return completion.Run(actionArgs, stdout, stderr)
 	case "-c":
 		return configure(configPath, actionArgs, stdin, stdout, stderr)
 	case "-h", "--help":
-		fmt.Fprint(stdout, help)
+		terminal.Help(stdout, help)
 		return 0
 	case "-b", "--build":
 		if len(actionArgs) != 0 {
-			fmt.Fprintln(stderr, "error: --build prints the intake template and accepts no extra arguments")
+			fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), "--build prints the intake template and accepts no extra arguments")
 			return 2
 		}
 		_, err := io.WriteString(stdout, intake.Template)
@@ -114,7 +128,7 @@ func Run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return code
 	case "--mcp":
 		if len(actionArgs) != 0 {
-			fmt.Fprintln(stderr, "error: --mcp accepts no extra arguments")
+			fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), "--mcp accepts no extra arguments")
 			return 2
 		}
 		return serveMCP(configPath, stdin, stdout, stderr)
@@ -171,6 +185,10 @@ func metadata(action string, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("AID "+action, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	jsonOutput := flags.Bool("json", false, "machine-readable output")
+	flags.Usage = func() {
+		terminal.Help(stderr, "Usage: AID "+action+" [--json]\n")
+		terminal.PrintDefaults(flags)
+	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -184,13 +202,14 @@ func metadata(action string, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
+	style := terminal.For(stdout)
 	if action == "-l" || action == "--list" {
 		if *jsonOutput {
 			return printJSON(stdout, stderr, tools)
 		}
 		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 		for _, tool := range tools {
-			fmt.Fprintf(w, "%s\t%s\n", tool.Command, tool.Description)
+			fmt.Fprintf(w, "%s\t%s\n", style.Accent(tool.Command), tool.Description)
 		}
 		if err := w.Flush(); err != nil {
 			return fail(stderr, err)
@@ -233,13 +252,13 @@ func metadata(action string, args []string, stdout, stderr io.Writer) int {
 		}{buildinfo.Info{Command: "AID", ToolVersion: buildinfo.Version, ReleaseVersion: buildinfo.Version}, statuses})
 	}
 	w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(w, "AID\t%s\n", buildinfo.Version)
+	fmt.Fprintf(w, "%s\t%s\n", style.Accent("AID"), buildinfo.Version)
 	for _, status := range statuses {
 		version := status.ToolVersion
 		if version == "" {
 			version = "expected " + status.ExpectedVersion
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", status.Command, version, status.Status)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", style.Accent(status.Command), version, style.Status(status.Status))
 	}
 	if err := w.Flush(); err != nil {
 		return fail(stderr, err)
@@ -255,4 +274,7 @@ func printJSON(stdout, stderr io.Writer, v any) int {
 	}
 	return 0
 }
-func fail(stderr io.Writer, err error) int { fmt.Fprintln(stderr, "error:", err); return 1 }
+func fail(stderr io.Writer, err error) int {
+	fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), err)
+	return 1
+}

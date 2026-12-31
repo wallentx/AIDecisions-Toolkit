@@ -18,6 +18,7 @@ import (
 	"aid/internal/buildinfo"
 	"aid/internal/catalog"
 	"aid/internal/config"
+	"aid/internal/terminal"
 )
 
 type options struct {
@@ -67,9 +68,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	checkOnly := flags.Bool("check", false, "only check for a newer published release")
 	dryRun := flags.Bool("dry-run", false, "check and print the update plan without writing files")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: AID --update [--check | --dry-run] [--repo owner/repo] [--config path]")
+		terminal.Help(stderr, "Usage: AID --update [--check | --dry-run] [--repo owner/repo] [--config path]\n")
 		fmt.Fprintln(stderr, "Updates fetch release source from GitHub and build it locally with Go and Git.")
-		flags.PrintDefaults()
+		terminal.PrintDefaults(flags)
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -78,12 +79,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "error: --update does not accept positional arguments")
+		fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), "--update does not accept positional arguments")
 		return 2
 	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
+		fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), err)
 		return 1
 	}
 	if *repository == "" {
@@ -100,7 +101,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if *installDir == "" {
 		executable, execErr := os.Executable()
 		if execErr != nil {
-			fmt.Fprintln(stderr, "error: locate current AID executable:", execErr)
+			fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), "locate current AID executable:", execErr)
 			return 1
 		}
 		// Follow an installed launcher symlink to replace its real binary.
@@ -118,7 +119,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		*installDir, err = filepath.Abs(*installDir)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "error: resolve install directory:", err)
+		fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), "resolve install directory:", err)
 		return 1
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -128,7 +129,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		checkOnly: *checkOnly, dryRun: *dryRun,
 	}, defaults(), stdout, stderr)
 	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
+		fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), err)
 		return 1
 	}
 	return 0
@@ -147,10 +148,10 @@ func perform(ctx context.Context, opts options, deps dependencies, stdout, stder
 		return err
 	}
 	if !newer {
-		fmt.Fprintf(stdout, "AID %s is current (latest release: %s).\n", opts.current, latest.TagName)
+		fmt.Fprintf(stdout, "AID %s is current (latest release: %s).\n", terminal.For(stdout).Success(opts.current), latest.TagName)
 		return nil
 	}
-	fmt.Fprintf(stdout, "Update available: AID %s -> %s\n", opts.current, latest.TagName)
+	fmt.Fprintf(stdout, "%s AID %s -> %s\n", terminal.For(stdout).Title("Update available:"), opts.current, terminal.For(stdout).Success(latest.TagName))
 	if opts.dryRun {
 		fmt.Fprintf(stdout, "Would fetch https://github.com/%s.git at tag %s into a temporary directory.\n", opts.repository, latest.TagName)
 		fmt.Fprintf(stdout, "Would build and verify AID and all release tools locally, then replace binaries in %s.\n", opts.installDir)

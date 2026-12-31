@@ -56,11 +56,18 @@ Exit status is 0 for a complete, stable snapshot; 3 for valid but incomplete, ca
 
 Native tests use fake `gh` responses and verify URL/reference validation, fixed read-only arguments, pagination, nested review-thread comments, limits, safe errors, freshness drift, rendering, dry-run, and exit states. They do not need real credentials or GitHub API calls.
 
-The manifest version is `0.3.0`. The additive `open_findings` view keeps schema
+The manifest version is `0.4.0`. The [focused findings view](../../docs/pr.md#before-approving)
+collects review evidence and records `scope: "findings"`. Both scopes include
+label names from the existing PR reads. The additive `open_findings` view keeps schema
 version 1 and derives all-author open threads and unmatched review bodies from
 the existing sources. GraphQL comment queries include actor type and review
 node ID so classification and matching do not depend on text or author/commit
 heuristics. [Open-findings semantics](../../docs/pr.md#open-findings-across-authors)
 define reply ordering, exact-location grouping, parse statuses, and bounds.
+
+The [quick check](../../docs/pr.md#quick-check) returns a separate nullable
+`has_findings` answer. It reads thread resolution and the opening comment's
+review ID, skips replies, and stops fetching feedback once it finds an open
+thread or active change request. It always rechecks the PR identity.
 
 Changes to the JSON schema, source scope, freshness semantics, or CLI contract require a tool-version migration decision. Future `AID.ci` may reuse the GitHub transport and status evidence, but owns deep log collection or CI-specific interpretation.

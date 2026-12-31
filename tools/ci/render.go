@@ -8,6 +8,8 @@ import (
 	"io"
 	"sort"
 	"strconv"
+
+	"aid/internal/terminal"
 )
 
 func render(snapshot Snapshot, maxBytes int) ([]byte, bool, error) {
@@ -150,7 +152,10 @@ func writeText(writer io.Writer, encoded []byte) error {
 	if err := decoder.Decode(&snapshot); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(writer, "AID.ci: %s\nComplete: %v (capture is not atomic)\nSelection: %s\n", stripControls(formatReference(snapshot.Reference)), snapshot.Complete, stripControls(snapshot.Selection.Description)); err != nil {
+	style := terminal.For(writer)
+	if _, err := fmt.Fprintf(writer, "%s %s\nComplete: %s (capture is not atomic)\nSelection: %s\n",
+		style.Title("AID.ci:"), stripControls(formatReference(snapshot.Reference)),
+		style.Status(strconv.FormatBool(snapshot.Complete)), stripControls(snapshot.Selection.Description)); err != nil {
 		return err
 	}
 	keys := make([]string, 0, len(snapshot.Sources))
@@ -158,21 +163,24 @@ func writeText(writer io.Writer, encoded []byte) error {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if _, err := fmt.Fprintln(writer, "SOURCE       COMPLETE  ITEMS  ERROR"); err != nil {
+	if _, err := fmt.Fprintln(writer, style.Title("SOURCE       COMPLETE  ITEMS  ERROR")); err != nil {
 		return err
 	}
 	for _, key := range keys {
 		source := snapshot.Sources[key]
 		code := "-"
 		if source.Error != nil {
-			code = strconv.QuoteToASCII(stripControls(source.Error.Code))
+			code = style.Error(strconv.QuoteToASCII(stripControls(source.Error.Code)))
 		}
-		if _, err := fmt.Fprintf(writer, "%-12s %-9v %-6d %s\n", key, source.Complete, source.Items, code); err != nil {
+		complete := style.Status(fmt.Sprintf("%-9t", source.Complete))
+		if _, err := fmt.Fprintf(writer, "%-12s %s %-6d %s\n", stripControls(key), complete, source.Items, code); err != nil {
 			return err
 		}
 	}
 	for _, job := range snapshot.Jobs {
-		if _, err := fmt.Fprintf(writer, "\nJob %d: %s [%s/%s] log=%s\n", job.ID, stripControls(job.Name), stripControls(job.Status), stripControls(job.Conclusion), stripControls(job.Log.State)); err != nil {
+		if _, err := fmt.Fprintf(writer, "\n%s %s [%s/%s] log=%s\n",
+			style.Title(fmt.Sprintf("Job %d:", job.ID)), stripControls(job.Name),
+			stripControls(job.Status), style.Status(stripControls(job.Conclusion)), style.Status(stripControls(job.Log.State))); err != nil {
 			return err
 		}
 		for _, excerpt := range job.Log.Excerpts {
@@ -186,6 +194,6 @@ func writeText(writer io.Writer, encoded []byte) error {
 			}
 		}
 	}
-	_, err := fmt.Fprintln(writer, "Use --json for complete structured evidence. Exit 3 means partial, capped, changed, or ongoing evidence.")
+	_, err := fmt.Fprintln(writer, style.Muted("Use --json for complete structured evidence. Exit 3 means partial, capped, changed, or ongoing evidence."))
 	return err
 }

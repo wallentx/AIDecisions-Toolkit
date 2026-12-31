@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"aid/internal/catalog"
+	"aid/internal/terminal"
 	"golang.org/x/term"
 )
 
@@ -46,8 +47,8 @@ func RunWithResult(args []string, stdin *os.File, stdout, stderr io.Writer) (int
 	flags.BoolVar(&remove, "remove", false, "remove managed skills and MCP configuration from explicitly named providers")
 	flags.BoolVar(&yes, "yes", false, "apply explicit --provider selections (already noninteractive)")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: AID --init [--provider codex] [--dry-run|--remove]\n\nWithout flags, open the agent-client installer TUI to configure skills and MCP.\nExplicit providers apply only to the named clients; other clients are unchanged.")
-		flags.PrintDefaults()
+		terminal.Help(stderr, "Usage: AID --init [--provider codex] [--dry-run|--remove]\n\nWithout flags, open the agent-client installer TUI to configure skills and MCP.\nExplicit providers apply only to the named clients; other clients are unchanged.\n")
+		terminal.PrintDefaults(flags)
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -56,7 +57,7 @@ func RunWithResult(args []string, stdin *os.File, stdout, stderr io.Writer) (int
 		return 2, false
 	}
 	fail := func(err error) (int, bool) {
-		fmt.Fprintf(stderr, "error: %v\n", err)
+		fmt.Fprintln(stderr, terminal.For(stderr).Error("error:"), err)
 		return 1, false
 	}
 	if flags.NArg() != 0 {
@@ -185,6 +186,7 @@ func RunWithResult(args []string, stdin *os.File, stdout, stderr io.Writer) (int
 }
 
 func showProviders(out io.Writer, ps []provider) {
+	style := terminal.For(out)
 	for _, p := range ps {
 		state := "not detected"
 		if p.Detected {
@@ -193,6 +195,12 @@ func showProviders(out io.Writer, ps []provider) {
 		if p.Installed {
 			state = "installed"
 		}
-		fmt.Fprintf(out, "%-12s %-12s %s\n", p.ID, state, p.Root)
+		paint := style.Muted
+		if p.Installed {
+			paint = style.Success
+		} else if p.Detected {
+			paint = style.Flag
+		}
+		fmt.Fprintf(out, "%s %s %s\n", style.Accent(fmt.Sprintf("%-12s", p.ID)), paint(fmt.Sprintf("%-12s", state)), terminal.Safe(p.Root))
 	}
 }

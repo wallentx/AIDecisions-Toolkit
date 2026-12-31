@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,7 +54,17 @@ func Collect(ctx context.Context, api API, ref github.PullRequest, opts Options)
 			Reviews:       []Review{},
 		},
 	}
-	for _, key := range sourceKeys {
+	keys := sourceKeys
+	switch {
+	case opts.HasFindings:
+		c.snapshot.Scope = "has_findings"
+		// The optional REST lists register their sources when requested.
+		keys = []string{SourcePullRequest, SourceReviewThreads, SourceFreshness}
+	case opts.FindingsOnly:
+		c.snapshot.Scope = "findings"
+		keys = findingSources
+	}
+	for _, key := range keys {
 		c.snapshot.Sources[key] = evidence.Source{}
 	}
 
@@ -66,11 +77,10 @@ func Collect(ctx context.Context, api API, ref github.PullRequest, opts Options)
 		}
 		c.collectPinned(ref, start)
 	} else {
-		for _, key := range []string{
-			SourceFiles, SourceChecks, SourceStatuses, SourceReviewThreads,
-			SourceIssueComments, SourceReviews,
-		} {
-			c.fail(key, "dependency_failed", "pull request metadata was unavailable")
+		for _, key := range keys {
+			if key != SourcePullRequest && key != SourceFreshness {
+				c.fail(key, "dependency_failed", "pull request metadata was unavailable")
+			}
 		}
 	}
 
@@ -96,6 +106,10 @@ type collector struct {
 }
 
 func normalizeOptions(opts Options) Options {
+	if opts.HasFindings {
+		opts.FindingsOnly = true
+		opts.Assess = false
+	}
 	defaults := DefaultOptions()
 	if opts.PerPage <= 0 {
 		opts.PerPage = defaults.PerPage
@@ -122,6 +136,17 @@ func normalizeOptions(opts Options) Options {
 }
 
 func (c *collector) collectPinned(ref github.PullRequest, metadata Metadata) {
+	if c.opts.FindingsOnly {
+		c.collectReviewThreads(ref)
+		if c.opts.HasFindings && hasOpenReview(c.snapshot) {
+			return
+		}
+		c.collectReviews(ref)
+		if c.opts.HasFindings && !hasOpenReview(c.snapshot) {
+			c.collectIssueComments(ref)
+		}
+		return
+	}
 	c.collectFiles(ref, metadata.ChangedFiles)
 	targets, headCovered := repositoryScopes(ref, metadata)
 	c.collectChecks(targets, metadata.Head.SHA, headCovered)
@@ -141,6 +166,24 @@ func (c *collector) readPullRequest(ref github.PullRequest, final bool) (Metadat
 		return Metadata{}, false
 	}
 	metadata := raw.normalize()
+	if raw.Labels != nil {
+		metadata.Labels = make([]string, 0, min(len(raw.Labels), c.opts.MaxItems))
+		for _, label := range raw.Labels {
+			if len(metadata.Labels) == c.opts.MaxItems {
+				c.fail(SourcePullRequest, "item_limit", "pull request label limit reached")
+				break
+			}
+			if strings.TrimSpace(label.Name) == "" {
+				c.fail(SourcePullRequest, "invalid_response", "pull request label has no name")
+				continue
+			}
+			metadata.Labels = append(metadata.Labels, label.Name)
+		}
+		slices.Sort(metadata.Labels)
+	}
+	if c.opts.FindingsOnly {
+		metadata.Body = ""
+	}
 	if metadata.Number != ref.Number || metadata.Head.SHA == "" || metadata.Base.SHA == "" ||
 		metadata.Head.Ref == "" || metadata.Base.Ref == "" || metadata.Base.Repository.NameWithOwner == "" ||
 		!strings.EqualFold(metadata.Base.Repository.NameWithOwner, ref.Owner+"/"+ref.Name) ||
@@ -148,7 +191,7 @@ func (c *collector) readPullRequest(ref github.PullRequest, final bool) (Metadat
 		c.fail(SourcePullRequest, "invalid_response", "pull request metadata omitted identity fields")
 		return Metadata{}, false
 	}
-	if c.opts.Assess {
+	if c.opts.Assess || c.opts.FindingsOnly {
 		c.readReviewRequests(raw, &metadata)
 	}
 	return metadata, true
@@ -180,7 +223,10 @@ func (c *collector) finishFreshness(startOK, endOK bool, end Metadata) {
 	}
 
 	changed := changedIdentityFields(c.start, identityVersion(end))
-	if c.opts.Assess && c.snapshot.PullRequest.Number != 0 {
+	if labels := c.snapshot.PullRequest.Labels; c.snapshot.PullRequest.Number != 0 && ((labels == nil) != (end.Labels == nil) || !slices.Equal(labels, end.Labels)) {
+		changed = append(changed, "labels")
+	}
+	if (c.opts.Assess || c.opts.FindingsOnly) && c.snapshot.PullRequest.Number != 0 {
 		changed = append(changed, changedReviewFields(c.snapshot.PullRequest, end)...)
 	}
 	c.snapshot.Freshness.ChangedFields = changed
@@ -654,7 +700,8 @@ func (c *collector) collectReviewThreads(ref github.PullRequest) {
 	seenCursors := make(map[string]struct{})
 	c.threadIDs = make(map[string]struct{})
 	c.commentIDs = make(map[string]map[string]struct{})
-	query := reviewThreadsQuery(c.opts.Assess, ref.Host)
+	reviewFacts := c.opts.Assess || c.opts.FindingsOnly
+	query := reviewThreadsQuery(c.opts, ref.Host)
 	var cursor *string
 	knownTotal := -1
 	for page := 1; page <= c.opts.MaxPages; page++ {
@@ -669,7 +716,7 @@ func (c *collector) collectReviewThreads(ref github.PullRequest) {
 		err := c.graphQL(key, query, variables, &data)
 		connection, ok := data.connection()
 		if ok {
-			if c.opts.Assess && err == nil && !c.readReviewDecision(data, page) {
+			if reviewFacts && err == nil && !c.readReviewDecision(data, page) {
 				return
 			}
 			if !c.processThreadNodes(key, connection.Nodes, err) {
@@ -765,6 +812,18 @@ func (c *collector) processThreadNodes(key string, nodes []*graphQLReviewThread,
 				c.appendGraphQLComments(key, current, node.Comments.Nodes)
 			}
 			current.CommentsSource.Error = sourceError(pageErr)
+		} else if c.opts.HasFindings {
+			// Only the opening comment's review ID is needed to associate a
+			// resolved thread with its review body. Replies cannot reopen it.
+			current := &c.snapshot.ReviewThreads[index]
+			if node.Comments == nil || len(node.Comments.Nodes) != 1 {
+				c.fail(key, "invalid_response", "review thread omitted its opening comment")
+				return false
+			}
+			if !c.appendGraphQLComments(key, current, node.Comments.Nodes) {
+				return false
+			}
+			current.CommentsSource.Complete = true
 		} else {
 			c.collectThreadComments(key, index, node.Comments)
 		}
@@ -1269,6 +1328,7 @@ func (branch restBranch) normalize() Branch {
 }
 
 type restPullRequest struct {
+	Labels             []restLabel `json:"labels"`
 	ID                 int64       `json:"id"`
 	NodeID             string      `json:"node_id"`
 	Number             int         `json:"number"`
@@ -1287,6 +1347,10 @@ type restPullRequest struct {
 	Base               restBranch  `json:"base"`
 	RequestedReviewers []restActor `json:"requested_reviewers"`
 	RequestedTeams     []restTeam  `json:"requested_teams"`
+}
+
+type restLabel struct {
+	Name string `json:"name"`
 }
 
 type restTeam struct {

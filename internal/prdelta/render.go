@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"aid/internal/evidence"
+	"aid/internal/terminal"
 )
 
 // Render encodes the result within maxBytes. Lists are trimmed from their
@@ -136,11 +138,13 @@ func cloneSources(sources map[string]evidence.Source) map[string]evidence.Source
 
 // WriteText prints a short human summary of a rendered result.
 func WriteText(w io.Writer, result Result) error {
+	style := terminal.For(w)
 	var b strings.Builder
-	fmt.Fprintf(&b, "AID.pr-delta %s/%s#%d (%s) reviewer %s\n", result.Reference.Owner, result.Reference.Name,
-		result.Reference.Number, orDash(result.PR.State), orDash(result.Reviewer))
-	parts := []string{baselineText(result.Baseline)}
-	parts = append(parts, fmt.Sprintf("head %s %s", short(result.PR.HeadSHA), result.HeadRelation))
+	ref := fmt.Sprintf("%s/%s#%d", result.Reference.Owner, result.Reference.Name, result.Reference.Number)
+	fmt.Fprintf(&b, "%s %s (%s) reviewer %s\n", style.Title("AID.pr-delta"), style.Accent(ref),
+		terminal.Safe(orDash(result.PR.State)), terminal.Safe(orDash(result.Reviewer)))
+	parts := []string{baselineText(style, result.Baseline)}
+	parts = append(parts, fmt.Sprintf("head %s %s", style.Accent(short(result.PR.HeadSHA)), terminal.Safe(result.HeadRelation)))
 	if diff := result.PRDiff; diff != nil {
 		touched := 0
 		for status, count := range diff.Counts {
@@ -148,17 +152,17 @@ func WriteText(w io.Writer, result Result) error {
 				touched += count
 			}
 		}
-		parts = append(parts, fmt.Sprintf("PR diff %s (%d files)", diff.Verdict, touched))
+		parts = append(parts, fmt.Sprintf("PR diff %s (%d files)", style.Status(diff.Verdict), touched))
 	} else {
-		parts = append(parts, "PR diff not computed")
+		parts = append(parts, style.Muted("PR diff not computed"))
 	}
 	parts = append(parts, fmt.Sprintf("threads %d (%d unresolved, %d with author reply)",
 		result.Threads.Total, result.Threads.Unresolved, result.Threads.UnresolvedWithAuthorReply))
-	parts = append(parts, ciText(result.CI.Counts), stackText(result))
+	parts = append(parts, ciText(style, result.CI.Counts), terminal.Safe(stackText(result)))
 	fmt.Fprintln(&b, strings.Join(parts, "; "))
 	if diff := result.PRDiff; diff != nil {
 		if diff.Reason != "" {
-			fmt.Fprintf(&b, "PR diff note: %s\n", diff.Reason)
+			fmt.Fprintf(&b, "%s %s\n", style.Warning("PR diff note:"), terminal.Safe(diff.Reason))
 		}
 		shown := 0
 		for _, file := range diff.Files {
@@ -166,50 +170,51 @@ func WriteText(w io.Writer, result Result) error {
 				continue
 			}
 			if shown == 10 {
-				fmt.Fprintln(&b, "  ... more files in --json")
+				fmt.Fprintln(&b, style.Muted("  ... more files in --json"))
 				break
 			}
 			mode := ""
 			if file.ModeChanged {
 				mode = ", mode changed"
 			}
-			fmt.Fprintf(&b, "  %-10s %s (%d hunks%s)\n", file.Status, file.Path, len(file.ChangedHunks)+file.HunksOmitted, mode)
+			status := style.Status(fmt.Sprintf("%-10s", file.Status))
+			fmt.Fprintf(&b, "  %s %s (%d hunks%s)\n", status, terminal.Safe(file.Path), len(file.ChangedHunks)+file.HunksOmitted, mode)
 			shown++
 		}
 	}
 	if result.NewCommits != nil {
-		fmt.Fprintf(&b, "new commits: %d\n", len(result.NewCommits))
+		fmt.Fprintf(&b, "%s %d\n", style.Title("new commits:"), len(result.NewCommits))
 		for index, commit := range result.NewCommits {
 			if index == 10 {
-				fmt.Fprintln(&b, "  ... more commits in --json")
+				fmt.Fprintln(&b, style.Muted("  ... more commits in --json"))
 				break
 			}
-			fmt.Fprintf(&b, "  %s %s\n", short(commit.SHA), commit.MessageFirstLine)
+			fmt.Fprintf(&b, "  %s %s\n", style.Accent(short(commit.SHA)), terminal.Safe(commit.MessageFirstLine))
 		}
 	}
 	if result.NewCommitsNote != "" {
-		fmt.Fprintf(&b, "new commits note: %s\n", result.NewCommitsNote)
+		fmt.Fprintf(&b, "%s %s\n", style.Warning("new commits note:"), terminal.Safe(result.NewCommitsNote))
 	}
 	if len(result.Warnings) > 0 {
-		fmt.Fprintf(&b, "warnings: %s\n", strings.Join(result.Warnings, ", "))
+		fmt.Fprintf(&b, "%s %s\n", style.Warning("warnings:"), terminal.Safe(strings.Join(result.Warnings, ", ")))
 	}
-	fmt.Fprintf(&b, "complete: %v%s\n", result.Complete, sourceErrors(result))
+	fmt.Fprintf(&b, "complete: %s%s\n", style.Status(strconv.FormatBool(result.Complete)), style.Warning(sourceErrors(result)))
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
-func baselineText(baseline *Baseline) string {
+func baselineText(style terminal.Style, baseline *Baseline) string {
 	switch {
 	case baseline == nil:
-		return "baseline missing"
+		return style.Warning("baseline missing")
 	case baseline.Source == "flag":
-		return "baseline --since-commit " + short(baseline.Commit)
+		return "baseline --since-commit " + style.Accent(short(baseline.Commit))
 	default:
-		return fmt.Sprintf("baseline %s at %s", baseline.ReviewState, short(baseline.Commit))
+		return fmt.Sprintf("baseline %s at %s", style.Status(baseline.ReviewState), style.Accent(short(baseline.Commit)))
 	}
 }
 
-func ciText(counts CICounts) string {
+func ciText(style terminal.Style, counts CICounts) string {
 	var parts []string
 	for _, item := range []struct {
 		name  string
@@ -217,7 +222,7 @@ func ciText(counts CICounts) string {
 	}{{"success", counts.Success}, {"failure", counts.Failure}, {"pending", counts.Pending},
 		{"skipped", counts.Skipped}, {"neutral", counts.Neutral}, {"cancelled", counts.Cancelled}, {"other", counts.Other}} {
 		if item.count > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", item.count, item.name))
+			parts = append(parts, fmt.Sprintf("%d %s", item.count, style.Status(item.name)))
 		}
 	}
 	if len(parts) == 0 {

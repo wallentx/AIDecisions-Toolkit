@@ -2,17 +2,23 @@ package pr
 
 import "strings"
 
-func reviewThreadsQuery(assess bool, host string) string {
+func reviewThreadsQuery(opts Options, host string) string {
 	var viewer, permission, decision, threadFields string
-	if assess {
+	if opts.Assess || opts.FindingsOnly {
+		decision = "reviewDecision"
+	}
+	if opts.Assess {
 		viewer = "viewer { login }"
 		permission = "viewerPermission"
-		decision = "reviewDecision"
 		threadFields = "viewerCanResolve"
 		// Older GitHub Enterprise Server schemas lack resolutionReason.
 		if host == "" || strings.EqualFold(host, "github.com") {
 			threadFields += " resolutionReason"
 		}
+	}
+	details := reviewThreadDetails
+	if opts.HasFindings {
+		details = "comments(first: 1) { nodes { id pullRequestReview { id } } }"
 	}
 	return `query($owner: String!, $name: String!, $number: Int!, $cursor: String, $pageSize: Int!) {
   ` + viewer + `
@@ -26,7 +32,16 @@ func reviewThreadsQuery(assess bool, host string) string {
           id
           isResolved
           ` + threadFields + `
-          isOutdated
+          ` + details + `
+        }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`
+}
+
+const reviewThreadDetails = `isOutdated
           diffSide
           path
           line
@@ -52,14 +67,7 @@ func reviewThreadsQuery(assess bool, host string) string {
               pullRequestReview { id }
             }
             pageInfo { hasNextPage endCursor }
-          }
-        }
-        pageInfo { hasNextPage endCursor }
-      }
-    }
-  }
-}`
-}
+          }`
 
 const reviewThreadCommentsQuery = `query($threadID: ID!, $cursor: String, $pageSize: Int!) {
   node(id: $threadID) {

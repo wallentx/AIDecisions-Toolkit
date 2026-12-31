@@ -273,6 +273,22 @@ func TestLiveCredentialOutputAndRefusal(t *testing.T) {
 	}
 }
 
+func TestPrintTableAlignsPlainLabels(t *testing.T) {
+	probability := 0.625
+	answers := map[string]decisions.Answer{
+		"résumé":         {Type: decisions.AnswerRefusal},
+		"a\x1b\t\u202eb": {Type: decisions.AnswerPredicate, Probability: &probability},
+	}
+	var out bytes.Buffer
+	if err := printTable(&out, answers); err != nil {
+		t.Fatal(err)
+	}
+	const want = "CHECK   PROBABILITY\nab      62.5%\nrésumé  UNANSWERED (refusal)\n"
+	if out.String() != want {
+		t.Fatalf("table = %q, want %q", out.String(), want)
+	}
+}
+
 func TestLiveMultiProviderRoutingAndCredentialIsolation(t *testing.T) {
 	dir := t.TempDir()
 	openAIKeyFile := filepath.Join(dir, "openai.key")

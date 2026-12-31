@@ -17,6 +17,72 @@ AID.pr https://github.example/acme/service/pull/19 --hostname github.example
 
 `--dry-run` validates and previews the request without requiring `gh` or making an API call. The default output is JSON when stdout is piped and readable text on a terminal. Select a format explicitly with `--json` or `--text`.
 
+## Quick check
+
+```sh
+AID.pr https://github.com/OWNER/REPO/pull/42 --has-findings --text
+```
+
+| Answer | Meaning |
+| --- | --- |
+| Yes | A thread remains unresolved, a reviewer still requests changes, or the optional assessment found an outstanding fix, follow-up or question for the author. |
+| No | The check found no open threads or change requests, and no remaining review text needs action from the author. |
+| Unknown | The evidence changed, is incomplete, or includes feedback that still needs interpretation. |
+
+An approval can contain a nit. If the command suggests `--assess`, you can
+add it to let the configured Decisions provider check review bodies and
+ordinary PR comments. The check sends at most one request on an open PR.
+It skips the model when GitHub already establishes an open finding.
+You can use `--findings --text` separately to see the open threads and links.
+
+With `--json`, `has_findings` is `true`, `false`, or `null`. The result also
+includes `head_sha`, `reason`, and `model_requests`. Both definite answers
+exit 0. An unknown answer exits 3. The check skips files and CI, so a
+negative answer only covers review feedback.
+
+## Before approving
+
+```sh
+AID.pr https://github.com/OWNER/REPO/pull/42 --findings --text
+```
+
+Start with the head SHA and the unresolved count. GitHub can report
+`APPROVED` while a bot or a human still has open conversations. A review
+submitted as `COMMENTED` can contain serious findings. Follow each thread
+link and check the code at the captured head. An author reply and a resolved
+thread are separate facts.
+
+The text view shows UTC timestamps for thread openings and formal reviews.
+It lists unthreaded review bodies separately because they can include
+approvals, summaries, or suggestions that exist only in the body. Inspect
+those links for nits and follow-ups. The current snapshot cannot reconstruct
+every past resolution or reopening.
+
+For automation, check completeness and the captured head before accepting
+a zero count. Set `expected_head` to the full commit SHA your reviewer
+inspected. This Bash example exits successfully only when the thread check
+passes for that commit.
+
+```bash
+set -o pipefail
+AID.pr --repo OWNER/REPO --pr 42 --findings --json |
+  jq -e --arg head "${expected_head:?Set the reviewed commit SHA}" '
+    .scope == "findings" and .complete == true and
+    .open_findings.complete == true and .open_findings.head_sha == $head and
+    .open_findings.counts.unresolved == 0
+  '
+```
+
+The command's own exit code 0 means collection succeeded, even with open
+threads. A passing thread check still leaves code review, review bodies,
+CI, and any other merge requirements to verify.
+
+`--findings` reads PR metadata twice and paginates reviews, review threads,
+and their comments. It returns `scope: "findings"`, review headers and
+`open_findings` excerpts. It skips changed files, CI, ordinary issue comments,
+and the Decisions provider. Use the full snapshot for complete conversation
+text, or `--assess` separately for model-assisted triage.
+
 ## Who needs to act next
 
 ```sh
@@ -105,7 +171,7 @@ Schema version 1 returns the reference, start/finish timestamps, global `complet
 
 | Section | Collected evidence |
 | --- | --- |
-| `pull_request` | PR metadata, including the current head and base identity |
+| `pull_request` | PR metadata, including the current head and base identity and label names |
 | `files` | Changed-file records, within GitHub's 3,000-file endpoint cap |
 | `checks` | Check runs for the exact start head SHA in both base and head repositories |
 | `statuses` | Commit statuses for that SHA in both repository scopes |
@@ -115,7 +181,12 @@ Schema version 1 returns the reference, start/finish timestamps, global `complet
 | `sources` | Per-source completeness, requests, item counts, safe errors, and limitations |
 | `freshness` | Start/end PR metadata comparison |
 
-The collector reads PR metadata at the beginning and end. `freshness` compares the repository, head and base SHAs and refs, `updatedAt`, state, draft state, and merged state. A matching comparison means the bounded metadata did not change during collection. It does not make separately fetched sources atomic.
+The collector reads PR metadata at the beginning and end. `freshness` compares the repository, head and base SHAs and refs, `updatedAt`, state, draft state, merged state, and label names. A matching comparison means the bounded metadata did not change during collection. It does not make separately fetched sources atomic.
+
+`pull_request.labels` contains sorted names, an empty array for an unlabeled PR,
+or `null` when GitHub omitted the field. Labels can lag behind events. AID displays
+them as hints and derives open counts and merge conflicts from GitHub's
+thread and mergeability fields. A change in label order alone has no effect.
 
 For fork PRs, checks and statuses include `observed_in` repository scopes. Records
 with matching nonempty node IDs are merged across repositories; numeric-only
@@ -208,8 +279,8 @@ Every JSON result has `output.max_bytes`, `output.text_limit`, `output.truncated
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Complete, stable snapshot returned |
-| 3 | Valid snapshot returned but it is incomplete, capped, or metadata drifted |
+| 0 | Complete, stable snapshot or a definite answer from `--has-findings` |
+| 3 | Incomplete, capped or changed evidence, or an unknown answer from `--has-findings` |
 | 2 | Invalid arguments or configuration |
 | 1 | Fatal source or output failure |
 

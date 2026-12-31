@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"aid/internal/evidence"
@@ -22,6 +23,7 @@ type OpenFindings struct {
 }
 
 type FindingCounts struct {
+	Unresolved       int `json:"unresolved"`
 	Bot              int `json:"bot"`
 	Human            int `json:"human"`
 	Unknown          int `json:"unknown"`
@@ -30,26 +32,27 @@ type FindingCounts struct {
 }
 
 type Finding struct {
-	DiffSide              string   `json:"diff_side,omitempty"`
-	ThreadID              string   `json:"thread_id"`
-	URL                   string   `json:"url"`
-	Author                string   `json:"author"`
-	AuthorKind            string   `json:"author_kind"`
-	Bot                   *string  `json:"bot"`
-	Path                  string   `json:"path"`
-	Line                  *int     `json:"line"`
-	Commit                string   `json:"commit"`
-	Outdated              bool     `json:"outdated"`
-	Severity              *string  `json:"severity"`
-	ParseStatus           string   `json:"parse_status"`
-	Excerpt               string   `json:"excerpt"`
-	ExcerptClipped        bool     `json:"excerpt_clipped"`
-	Untrusted             bool     `json:"untrusted"`
-	LastReplyBy           *string  `json:"last_reply_by"`
-	PRAuthorRepliedAfter  bool     `json:"pr_author_replied_after"`
-	RepliesComplete       bool     `json:"replies_complete"`
-	SameLocationAs        []string `json:"same_location_as"`
-	SameLocationTruncated bool     `json:"same_location_truncated,omitempty"`
+	CreatedAt             time.Time `json:"created_at,omitzero"`
+	DiffSide              string    `json:"diff_side,omitempty"`
+	ThreadID              string    `json:"thread_id"`
+	URL                   string    `json:"url"`
+	Author                string    `json:"author"`
+	AuthorKind            string    `json:"author_kind"`
+	Bot                   *string   `json:"bot"`
+	Path                  string    `json:"path"`
+	Line                  *int      `json:"line"`
+	Commit                string    `json:"commit"`
+	Outdated              bool      `json:"outdated"`
+	Severity              *string   `json:"severity"`
+	ParseStatus           string    `json:"parse_status"`
+	Excerpt               string    `json:"excerpt"`
+	ExcerptClipped        bool      `json:"excerpt_clipped"`
+	Untrusted             bool      `json:"untrusted"`
+	LastReplyBy           *string   `json:"last_reply_by"`
+	PRAuthorRepliedAfter  bool      `json:"pr_author_replied_after"`
+	RepliesComplete       bool      `json:"replies_complete"`
+	SameLocationAs        []string  `json:"same_location_as"`
+	SameLocationTruncated bool      `json:"same_location_truncated,omitempty"`
 }
 
 type ReviewBody struct {
@@ -239,6 +242,7 @@ func deriveOpenFindings(snapshot Snapshot, textLimit, maxBytes int) (OpenFinding
 			comments := append([]Comment{}, thread.Comments...)
 			sortComments(comments)
 			first := comments[0]
+			finding.CreatedAt = first.CreatedAt
 			finding.Author = first.Author.Login
 			finding.AuthorKind, finding.Bot = authorKind(first.Author)
 			finding.Commit = first.CommitID
@@ -320,6 +324,7 @@ func deriveOpenFindings(snapshot Snapshot, textLimit, maxBytes int) (OpenFinding
 		excerpt, clipped := findingExcerpt(body, textLimit)
 		result.UnthreadedReviewBodies = append(result.UnthreadedReviewBodies, ReviewBody{ReviewID: review.ID, ReviewNodeID: review.NodeID, URL: review.URL, Author: review.Author.Login, AuthorKind: kind, Bot: bot, Commit: review.CommitID, State: review.State, Label: label, ThreadMatch: match, ParseStatus: parse, Excerpt: excerpt, ExcerptClipped: clipped, Untrusted: true})
 	}
+	result.Counts.Unresolved = len(result.UnresolvedThreads)
 	result.Counts.UnthreadedBodies = len(result.UnthreadedReviewBodies)
 	source.Items = len(result.UnresolvedThreads) + len(result.UnthreadedReviewBodies)
 	sort.Strings(source.Limitations)
