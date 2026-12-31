@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -92,23 +93,70 @@ func (b *feedbackBatch) add(a *Assessment, item ReviewItem, f feedback, limit in
 		*body = text
 		f.Clipped = f.Clipped || clipped
 	}
+	// b.bytes includes the separator before the next element. Reserve both
+	// brackets and measure encoded bytes, including JSON escape sequences.
+	var data []byte
+	if strings.TrimSpace(f.Body) != "" {
+		var capped bool
+		data, capped = f.encodeWithin(maxAssessmentInput - b.bytes - 2)
+		b.inputCapped = b.inputCapped || capped
+	}
 	item.Clipped = f.Clipped
 	item.Excerpt, _ = findingExcerpt(f.Body, 180)
 	item.Untrusted = true
 	index := len(a.Items)
 	a.Items = append(a.Items, item)
-	if strings.TrimSpace(f.Body) == "" {
-		return
-	}
-	data, err := json.Marshal(f)
-	if err != nil || b.bytes+len(data)+2 > maxAssessmentInput {
-		b.inputCapped = true
+	if len(data) == 0 {
 		return
 	}
 	b.bytes += len(data) + 1
 	b.input = append(b.input, data)
 	b.indices = append(b.indices, index)
 	b.questions = append(b.questions, feedbackQuestion(f.Key))
+}
+
+// Keep the primary feedback ahead of optional context. Remove whole replies
+// before shortening the body so a partial answer cannot look like a full one.
+func (f *feedback) encodeWithin(budget int) ([]byte, bool) {
+	if budget <= 0 {
+		return nil, true
+	}
+	capped := false
+	for {
+		data, err := json.Marshal(f)
+		if err != nil {
+			return nil, true
+		}
+		if len(data) <= budget {
+			return data, capped
+		}
+		f.Clipped, capped = true, true
+		switch {
+		case len(f.LaterAuthorComments) > 0:
+			// Later comments are chronological. Prefer the most recent.
+			f.LaterAuthorComments = f.LaterAuthorComments[1:]
+		case f.LatestReviewerComment != "":
+			f.LatestReviewerComment = ""
+		case f.AuthorReply != "":
+			f.AuthorReply = ""
+		case f.LatestReply != "":
+			f.LatestReply, f.LatestByAuthor = "", false
+		default:
+			// An escaped or multibyte body can itself exceed the remaining
+			// budget. Search only complete Unicode prefixes.
+			body := []rune(f.Body)
+			candidate := *f
+			end := sort.Search(min(len(body), budget)+1, func(i int) bool {
+				candidate.Body = string(body[:i])
+				encoded, err := json.Marshal(candidate)
+				return err != nil || len(encoded) > budget
+			}) - 1
+			if end <= 0 || strings.TrimSpace(string(body[:end])) == "" {
+				return nil, true
+			}
+			f.Body = string(body[:end])
+		}
+	}
 }
 
 func feedbackID(id int64, nodeID string) string {

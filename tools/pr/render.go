@@ -220,7 +220,7 @@ func render(snapshot Snapshot, maxBytes, textLimit int) ([]byte, bool, error) {
 		}
 	}
 	// Remove derived rows before reducing any of their original sources.
-	for _, field := range []string{"unthreaded_review_bodies", "unresolved_threads"} {
+	for _, field := range []string{"matched_review_bodies", "unthreaded_review_bodies", "unresolved_threads"} {
 		if err := reduce(findingsDocument, field, SourceOpenFindings, "open_findings."+field, nil); err != nil {
 			return nil, false, err
 		}
@@ -422,13 +422,7 @@ func writeFindings(out *strings.Builder, style terminal.Style, s Snapshot) {
 			fmt.Fprint(out, "  "+style.Muted(f.CreatedAt.UTC().Format("2006-01-02 15:04:05Z")))
 		}
 		fmt.Fprintln(out, "\n     "+style.Flag(location))
-		if f.Excerpt != "" {
-			excerpt, clipped := findingExcerpt(strings.Join(strings.Fields(f.Excerpt), " "), 180)
-			if clipped || f.ExcerptClipped {
-				excerpt += "..."
-			}
-			fmt.Fprintf(out, "     %q\n", excerpt)
-		}
+		writeFindingExcerpt(out, f.Excerpt, f.ExcerptClipped)
 		if f.URL != "" {
 			fmt.Fprintf(out, "     %s\n", terminal.Safe(f.URL))
 		}
@@ -436,16 +430,36 @@ func writeFindings(out *strings.Builder, style terminal.Style, s Snapshot) {
 	if counts.Unresolved > len(findings.UnresolvedThreads) {
 		fmt.Fprintf(out, "\n%d thread rows were omitted. Increase --max-output-bytes.\n", counts.Unresolved-len(findings.UnresolvedThreads))
 	}
-	if counts.UnthreadedBodies > 0 {
-		fmt.Fprintf(out, "\n%s  %d (inspect separately)\n", style.Title("Review bodies"), counts.UnthreadedBodies)
-		for _, b := range findings.UnthreadedReviewBodies {
+	writeBodies := func(title string, count int, bodies []ReviewBody) {
+		if count == 0 {
+			return
+		}
+		fmt.Fprintf(out, "\n%s  %d (inspect separately)\n", style.Title(title), count)
+		for _, b := range bodies {
 			revision := revisionText(b.Commit, s.PullRequest.Head.SHA)
 			fmt.Fprintf(out, "  %s  %s  %s\n", style.Accent(b.Author), style.Status(b.State), style.Muted(revision))
+			writeFindingExcerpt(out, b.Excerpt, b.ExcerptClipped)
 			if b.URL != "" {
 				fmt.Fprintf(out, "     %s\n", terminal.Safe(b.URL))
 			}
 		}
+		if count > len(bodies) {
+			fmt.Fprintf(out, "%d review bodies were omitted. Increase --max-output-bytes.\n", count-len(bodies))
+		}
 	}
+	writeBodies("Unthreaded review bodies and outside-diff feedback", counts.UnthreadedBodies, findings.UnthreadedReviewBodies)
+	writeBodies("Review bodies with inline matches", counts.MatchedBodies, findings.MatchedReviewBodies)
+}
+
+func writeFindingExcerpt(out *strings.Builder, body string, clipped bool) {
+	if body == "" {
+		return
+	}
+	excerpt, shortened := findingExcerpt(strings.Join(strings.Fields(body), " "), 180)
+	if shortened || clipped {
+		excerpt += "..."
+	}
+	fmt.Fprintf(out, "     %q\n", excerpt)
 }
 
 func revisionText(commit, head string) string {

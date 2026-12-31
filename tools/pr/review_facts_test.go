@@ -251,6 +251,29 @@ func TestCollectReviewFactsDrift(t *testing.T) {
 	}
 }
 
+func TestFindingsIgnoreBackgroundMergeabilityUpdates(t *testing.T) {
+	start := reviewRequestPR()
+	start.Mergeable, start.MergeableState = nil, "unknown"
+	end := start
+	end.Mergeable, end.MergeableState = boolPointer(true), "clean"
+	thread := &graphQLReviewThread{ID: "open", Comments: &graphQLCommentsConnection{
+		TotalCount: intPointer(1), Nodes: []*graphQLComment{testGraphQLComment(1)},
+		PageInfo: graphQLPageInfo{HasNextPage: boolPointer(false)},
+	}}
+	for _, opts := range []Options{{FindingsOnly: true}, {HasFindings: true}, {Assess: true}} {
+		api := fakeReviewFacts(start, reviewFactsResponse("octocat", "WRITE", `"APPROVED"`, thread))
+		api.metadata = append(api.metadata, end)
+		got := Collect(t.Context(), api, testReference(), opts)
+		if opts.Assess {
+			if got.Complete || !slices.Equal(got.Freshness.ChangedFields, []string{"mergeable", "mergeable_state"}) {
+				t.Errorf("assessment lost mergeability drift: %+v", got.Freshness)
+			}
+		} else if !got.Complete || !hasOpenReview(got) {
+			t.Errorf("review check failed on mergeability alone: %+v", got.Freshness)
+		}
+	}
+}
+
 func TestCollectReviewDecisionChangesBetweenPages(t *testing.T) {
 	fake := &fakeAPI{metadata: []restPullRequest{reviewRequestPR()}}
 	fake.graphHook = func(_ string, variables map[string]any, out any) (bool, error) {

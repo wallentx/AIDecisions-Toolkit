@@ -53,10 +53,10 @@ link and check the code at the captured head. An author reply and a resolved
 thread are separate facts.
 
 The text view shows UTC timestamps for thread openings and formal reviews.
-It lists unthreaded review bodies separately because they can include
-approvals, summaries, or suggestions that exist only in the body. Inspect
-those links for nits and follow-ups. The current snapshot cannot reconstruct
-every past resolution or reopening.
+It groups review bodies by whether they have matching inline comments. A
+reviewer can approve with a separate nit even when all linked threads are
+resolved. Check the excerpts and links in both groups for requests. The
+current snapshot cannot reconstruct every past resolution or reopening.
 
 For automation, check completeness and the captured head before accepting
 a zero count. Set `expected_head` to the full commit SHA your reviewer
@@ -164,6 +164,9 @@ input is capped at 48 KiB. The `--text-limit` setting controls the number of
 characters per text field in both the report and the model input. The input includes untrusted review text,
 selected replies, up to three later author comments for context, and limited
 review metadata. It excludes PR descriptions, file patches and CI logs.
+When an item exceeds the remaining byte budget, AID drops older context
+before shortening the primary body. It marks the item as clipped and the
+assessment as incomplete. The byte limit includes JSON escaping.
 The model request count is zero for closed or merged PRs, unstable snapshots,
 empty batches and `--text-limit 0`.
 
@@ -189,6 +192,10 @@ Schema version 1 returns the reference, start/finish timestamps, global `complet
 | `freshness` | Start/end PR metadata comparison |
 
 The collector reads PR metadata at the beginning and end. `freshness` compares the repository, head and base SHAs and refs, `updatedAt`, state, draft state, merged state, and label names. A matching comparison means the bounded metadata did not change during collection. It does not make separately fetched sources atomic.
+
+GitHub can finish calculating mergeability between those reads. A change in
+mergeability alone affects the full ownership assessment. The `--findings`
+and `--has-findings` checks still report review feedback for the same head.
 
 `pull_request.labels` contains sorted names, an empty array for an unlabeled PR,
 or `null` when GitHub omitted the field. Labels can lag behind events. AID displays
@@ -233,6 +240,13 @@ also retained when the same review has inline threads, with label
 A recognizable but changed outside-diff marker produces an `unrecognized`
 parse status and an incomplete view. `thread_match: unknown` means missing
 thread evidence or review associations prevent a definite match decision.
+
+The focused `--findings` view includes `matched_review_bodies` when reviews
+with inline comments also contain text. Its `counts.matched_bodies` counts
+those excerpts separately from unresolved threads. For a matched CodeRabbit
+review, the outside-diff section stays in `unthreaded_review_bodies` and
+the preceding text appears in `matched_review_bodies`. Full snapshots keep
+the original text in `reviews`.
 
 Review bodies can contain approvals, notices, or findings from earlier commits.
 Their presence is not an unresolved-thread count or a merge-blocking verdict;

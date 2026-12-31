@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/term"
 )
 
 func TestFor(t *testing.T) {
@@ -23,7 +21,7 @@ func TestFor(t *testing.T) {
 	if For(w).Enabled() || For(&strings.Builder{}).Enabled() {
 		t.Fatal("a redirected stream enabled color")
 	}
-	if For(os.Stdout).Enabled() != term.IsTerminal(int(os.Stdout.Fd())) {
+	if For(os.Stdout).Enabled() != supportsColor(os.Stdout.Fd()) {
 		t.Fatal("color did not match the output terminal")
 	}
 	t.Setenv("NO_COLOR", "1")

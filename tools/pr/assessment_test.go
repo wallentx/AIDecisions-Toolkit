@@ -301,6 +301,47 @@ func TestAssessmentUsesReportTextLimit(t *testing.T) {
 	}
 }
 
+func TestAssessmentReservesPrimaryBodyBeforeReplyContext(t *testing.T) {
+	s := assessmentFixture()
+	at := time.Now()
+	body := strings.Repeat("界", 7000)
+	s.Reviews = []Review{{ID: 1, State: "COMMENTED", Author: Actor{Login: "reviewer"}, Body: body, SubmittedAt: &at}}
+	s.IssueComments = []Comment{
+		{ID: 1, CreatedAt: at.Add(time.Minute), Author: s.PullRequest.Author, Body: strings.Repeat("旧", 7000)},
+		{ID: 2, CreatedAt: at.Add(2 * time.Minute), Author: s.PullRequest.Author, Body: strings.Repeat("新", 7000)},
+	}
+	var a Assessment
+	batch := collectFeedback(s, &a, defaults().TextLimit)
+	wire, err := json.Marshal(batch.input)
+	if err != nil || len(wire) > maxAssessmentInput || len(batch.indices) == 0 || batch.indices[0] != 0 {
+		t.Fatalf("lost first question or exceeded budget: %v %d %v", err, len(wire), batch.indices)
+	}
+	var first feedback
+	if err := json.Unmarshal(batch.input[0], &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Body != body || !first.Clipped || !a.Items[0].Clipped || !slices.Contains(first.LaterAuthorComments, s.IssueComments[1].Body) {
+		t.Fatalf("primary body or newest reply lost: %d body bytes, clipped=%t", len(first.Body), first.Clipped)
+	}
+}
+
+func TestFeedbackEncodedLimit(t *testing.T) {
+	body := strings.Repeat("界<\n", 5000)
+	f := feedback{Key: "item_1", Source: "thread", Body: body, LatestReply: body, LatestByAuthor: true}
+	data, capped := f.encodeWithin(2048)
+	if !capped || !f.Clipped || f.LatestByAuthor || f.LatestReply != "" || f.Body == "" ||
+		!strings.HasPrefix(body, f.Body) || len(data) > 2048 || !json.Valid(data) {
+		t.Fatalf("invalid body or context after clipping to %d bytes", len(data))
+	}
+	resized, capped := f.encodeWithin(len(data))
+	if capped || !bytes.Equal(resized, data) {
+		t.Fatal("exactly fitting encoded feedback was clipped again")
+	}
+	if data, capped := f.encodeWithin(5); !capped || len(data) > 0 {
+		t.Fatal("impossible budget produced an empty question")
+	}
+}
+
 func TestAssessmentIncompleteAndCappedEvidence(t *testing.T) {
 	s := assessmentFixture()
 	s.PullRequest.ReviewDecision = "CHANGES_REQUESTED"

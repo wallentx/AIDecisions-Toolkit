@@ -70,6 +70,40 @@ func TestFindingsShowsApprovalAndOpenThreadsOnSameHead(t *testing.T) {
 	}
 }
 
+func TestFindingsKeepsReviewBodyAfterThreadResolution(t *testing.T) {
+	s := findingFixture()
+	s.Scope = "findings"
+	s.ReviewThreads = s.ReviewThreads[:1]
+	s.ReviewThreads[0].Resolved = true
+	s.Reviews = s.Reviews[:1]
+	review := &s.Reviews[0]
+	review.Author = Actor{Login: "reviewer", Type: "User"}
+	review.State = "APPROVED"
+	review.Body = "LGTM. Please document the timeout."
+	review.URL = "https://github.com/acme/example/pull/7#pullrequestreview-1"
+	data, complete, err := render(s, 128<<10, 4000)
+	if err != nil || !complete {
+		t.Fatalf("render: %v %v", complete, err)
+	}
+	doc := readRendered(t, data)["open_findings"].(map[string]any)
+	bodies, _ := doc["matched_review_bodies"].([]any)
+	if len(bodies) != 1 || len(doc["unthreaded_review_bodies"].([]any)) != 0 || len(doc["unresolved_threads"].([]any)) != 0 {
+		t.Fatalf("mixed review evidence: %v", doc)
+	}
+	body := bodies[0].(map[string]any)
+	if body["excerpt"] != review.Body || body["thread_match"] != "matched" || body["untrusted"] != true {
+		t.Fatalf("missing matched review: %v", body)
+	}
+	var out bytes.Buffer
+	if err := writeText(&out, data, false); err != nil || !strings.Contains(out.String(), review.Body) || !strings.Contains(out.String(), review.URL) {
+		t.Fatalf("text: %v %s", err, &out)
+	}
+	data, complete, err = render(s, 128<<10, 4)
+	if err != nil || complete || !bytes.Contains(data, []byte(`"excerpt":"LGTM"`)) || bytes.Contains(data, []byte(review.Body)) {
+		t.Fatalf("matched body missed text limit: %v %v", complete, err)
+	}
+}
+
 func TestPRLabelsAreHints(t *testing.T) {
 	pr := testMetadata()
 	pr.Labels = []restLabel{{Name: "unresolved-conversations"}, {Name: "merge-conflict"}}
@@ -115,7 +149,7 @@ func TestFindingsCapsAndSanitizesUntrustedText(t *testing.T) {
 	output := doc["output"].(map[string]any)
 	omitted := output["omitted_items"].(map[string]any)
 	f := doc["open_findings"].(map[string]any)
-	if output["truncated_bodies"].(json.Number).String() != "5" || omitted["pull_request.labels"] == nil || len(f["unresolved_threads"].([]any)) != 3 || f["complete"] != false {
+	if output["truncated_bodies"].(json.Number).String() != "7" || omitted["pull_request.labels"] == nil || len(f["unresolved_threads"].([]any)) != 3 || f["complete"] != false {
 		t.Fatalf("bad output limits: %+v", output)
 	}
 	var out bytes.Buffer

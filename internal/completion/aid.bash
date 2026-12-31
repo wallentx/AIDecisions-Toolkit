@@ -3,14 +3,18 @@
 _aid() {
     local i word candidate file stem current=${COMP_WORDS[COMP_CWORD]-}
     local -a words=("${COMP_WORDS[0]}")
-    local n=0
+    local n=0 rest=${COMP_LINE:0:COMP_POINT}
+    rest=${rest#*"${COMP_WORDS[0]}"}
     for ((i=1; i<=COMP_CWORD; i++)); do
         word=${COMP_WORDS[i]-}
-        if (( n )) && [[ $word == [=:] || ${COMP_WORDS[i-1]} == [=:] ]]; then
+        # Consume each literal token, including quotes and escaped spaces.
+        # A real argument boundary after "foo:" must survive reassembly.
+        if (( n )) && [[ $rest != [[:space:]]* && ( $word == [=:] || ${COMP_WORDS[i-1]} == [=:] ) ]]; then
             words[n]+=$word
         else
             words[++n]=$word
         fi
+        rest=${rest#*"$word"}
     done
     [[ $current == [=:] ]] && current=
     stem=${words[n]%"$current"}

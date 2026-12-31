@@ -40,7 +40,7 @@ func (c *collector) readReviewRequests(raw restPullRequest, metadata *Metadata) 
 	}
 }
 
-func changedReviewFields(start, end Metadata) []string {
+func changedReviewFields(start, end Metadata, assess bool) []string {
 	var changed []string
 	if start.Author.ID != end.Author.ID || !strings.EqualFold(start.Author.Login, end.Author.Login) {
 		changed = append(changed, "author")
@@ -53,6 +53,11 @@ func changedReviewFields(start, end Metadata) []string {
 	}
 	if !slices.Equal(start.RequestedTeams, end.RequestedTeams) {
 		changed = append(changed, "requested_teams")
+	}
+	// GitHub may finish computing mergeability between the two reads.
+	// Only the ownership assessment uses it to decide who needs to act.
+	if !assess {
+		return changed
 	}
 	if (start.Mergeable == nil) != (end.Mergeable == nil) ||
 		start.Mergeable != nil && end.Mergeable != nil && *start.Mergeable != *end.Mergeable {

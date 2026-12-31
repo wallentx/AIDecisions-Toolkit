@@ -16,6 +16,7 @@ type OpenFindings struct {
 	HeadSHA                string        `json:"head_sha"`
 	UnresolvedThreads      []Finding     `json:"unresolved_threads"`
 	UnthreadedReviewBodies []ReviewBody  `json:"unthreaded_review_bodies"`
+	MatchedReviewBodies    []ReviewBody  `json:"matched_review_bodies,omitempty"`
 	Counts                 FindingCounts `json:"counts"`
 	CountsScope            string        `json:"counts_scope"`
 	SourceNames            []string      `json:"source_names"`
@@ -29,6 +30,7 @@ type FindingCounts struct {
 	Unknown          int `json:"unknown"`
 	Outdated         int `json:"outdated"`
 	UnthreadedBodies int `json:"unthreaded_bodies"`
+	MatchedBodies    int `json:"matched_bodies,omitempty"`
 }
 
 type Finding struct {
@@ -301,6 +303,22 @@ func deriveOpenFindings(snapshot Snapshot, textLimit, maxBytes int) (OpenFinding
 			malformedOutside = outside < 0 && strings.Contains(strings.ToLower(body), "outside diff range")
 		}
 		matched := review.NodeID != "" && matchedReviews[review.NodeID]
+		entry := ReviewBody{ReviewID: review.ID, ReviewNodeID: review.NodeID, URL: review.URL,
+			Author: review.Author.Login, AuthorKind: kind, Bot: bot, Commit: review.CommitID,
+			State: review.State, Untrusted: true}
+		// A review can contain a separate request even if all its inline
+		// comments are resolved. The full snapshot already carries the body.
+		if matched && snapshot.Scope == "findings" && !malformedOutside {
+			prefix := body
+			if outside >= 0 {
+				prefix = body[:outside]
+			}
+			if strings.TrimSpace(prefix) != "" {
+				entry.Label, entry.ThreadMatch, entry.ParseStatus = "matched_review_body", "matched", "not_applicable"
+				entry.Excerpt, entry.ExcerptClipped = findingExcerpt(prefix, textLimit)
+				result.MatchedReviewBodies = append(result.MatchedReviewBodies, entry)
+			}
+		}
 		if outside >= 0 {
 			label, parse = "outside_diff_range", "ok"
 			if matched {
@@ -321,12 +339,14 @@ func deriveOpenFindings(snapshot Snapshot, textLimit, maxBytes int) (OpenFinding
 			match = "unknown"
 			incomplete("review_thread_match_incomplete")
 		}
-		excerpt, clipped := findingExcerpt(body, textLimit)
-		result.UnthreadedReviewBodies = append(result.UnthreadedReviewBodies, ReviewBody{ReviewID: review.ID, ReviewNodeID: review.NodeID, URL: review.URL, Author: review.Author.Login, AuthorKind: kind, Bot: bot, Commit: review.CommitID, State: review.State, Label: label, ThreadMatch: match, ParseStatus: parse, Excerpt: excerpt, ExcerptClipped: clipped, Untrusted: true})
+		entry.Label, entry.ThreadMatch, entry.ParseStatus = label, match, parse
+		entry.Excerpt, entry.ExcerptClipped = findingExcerpt(body, textLimit)
+		result.UnthreadedReviewBodies = append(result.UnthreadedReviewBodies, entry)
 	}
 	result.Counts.Unresolved = len(result.UnresolvedThreads)
 	result.Counts.UnthreadedBodies = len(result.UnthreadedReviewBodies)
-	source.Items = len(result.UnresolvedThreads) + len(result.UnthreadedReviewBodies)
+	result.Counts.MatchedBodies = len(result.MatchedReviewBodies)
+	source.Items = result.Counts.Unresolved + result.Counts.UnthreadedBodies + result.Counts.MatchedBodies
 	sort.Strings(source.Limitations)
 	return result, source
 }

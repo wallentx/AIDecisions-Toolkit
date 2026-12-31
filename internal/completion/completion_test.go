@@ -30,11 +30,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestBash(t *testing.T) {
-	bash, err := exec.LookPath("bash")
-	if err != nil || os.PathSeparator != '/' {
-		t.Skip("this test requires Bash on Unix")
-	}
+func completionTestDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	self, err := os.Executable()
 	if err != nil {
@@ -43,21 +40,49 @@ func TestBash(t *testing.T) {
 	if err := os.Symlink(self, filepath.Join(dir, "AID")); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+func TestBash(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil || os.PathSeparator != '/' {
+		t.Skip("this test requires Bash on Unix")
+	}
+	dir := completionTestDir(t)
 	var script strings.Builder
 	if code := Run([]string{"bash"}, &script, io.Discard); code != 0 {
 		t.Fatalf("script generation exited with %d", code)
 	}
 	script.WriteString(`
 set -eu
+COMP_LINE='AID.diff --provider=openrouter --model nvidia/nemotron-3.5-decision-8b:fr'
+COMP_POINT=${#COMP_LINE}
 COMP_WORDS=(AID.diff --provider = openrouter --model nvidia/nemotron-3.5-decision-8b : fr)
 COMP_CWORD=7
 _aid
 [[ ${COMPREPLY[*]} == free ]]
+COMP_LINE='AID.diff --context $(>unexpected) --output=js'
+COMP_POINT=${#COMP_LINE}
 COMP_WORDS=(AID.diff --context '$(>unexpected)' --output = js)
 COMP_CWORD=5
 _aid
 [[ ! -e unexpected && ${COMPREPLY[*]} == json ]]
+for split in : =; do
+    COMP_LINE="AID.diff --context foo$split --pro"
+    COMP_POINT=${#COMP_LINE}
+    COMP_WORDS=(AID.diff --context foo "$split" --pro)
+    COMP_CWORD=4
+    _aid
+    [[ ${COMPREPLY[*]} == --provider ]]
+    COMP_LINE="AID.diff --context foo$split "
+    COMP_POINT=${#COMP_LINE}
+    COMP_WORDS=(AID.diff --context foo "$split" '')
+    _aid
+    [[ " ${COMPREPLY[*]} " == *' --provider '* ]]
+done
 : >'data file[1]'
+COMP_LINE='AID.runtime --file data\ f'
+COMP_POINT=${#COMP_LINE}
 COMP_WORDS=(AID.runtime --file 'data\ f')
 COMP_CWORD=2
 _aid
@@ -68,6 +93,37 @@ _aid
 	cmd.Env = []string{"PATH=" + dir, "HOME=" + dir}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Bash completion: %v\n%s", err, out)
+	}
+}
+
+func TestFishPaths(t *testing.T) {
+	fish, err := exec.LookPath("fish")
+	if err != nil || os.PathSeparator != '/' {
+		t.Skip("this test requires Fish on Unix")
+	}
+	dir := completionTestDir(t)
+	if err := os.Mkdir(filepath.Join(dir, "space dir"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "space file"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var script strings.Builder
+	if code := Run([]string{"fish"}, &script, io.Discard); code != 0 {
+		t.Fatalf("script generation exited with %d", code)
+	}
+	for _, tc := range []struct{ line, want string }{
+		{"AID.review-queue --workspace=./sp", "--workspace=./space dir/"},
+		{"AID.review-queue --workspace ./sp", "./space dir/"},
+		{"AID.pr --config=./space\\ f", "--config=./space file"},
+		{"AID.pr --config ./space\\ f", "./space file"},
+	} {
+		cmd := exec.Command(fish, "--no-config", "-c", script.String()+"\ncomplete -C \"$AID_LINE\"")
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir, "AID_LINE=" + tc.line}
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != tc.want {
+			t.Errorf("Fish completion for %q: %v, got %q, want %q", tc.line, err, out, tc.want)
+		}
 	}
 }
 

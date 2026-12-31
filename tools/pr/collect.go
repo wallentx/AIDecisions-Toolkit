@@ -227,7 +227,7 @@ func (c *collector) finishFreshness(startOK, endOK bool, end Metadata) {
 		changed = append(changed, "labels")
 	}
 	if (c.opts.Assess || c.opts.FindingsOnly) && c.snapshot.PullRequest.Number != 0 {
-		changed = append(changed, changedReviewFields(c.snapshot.PullRequest, end)...)
+		changed = append(changed, changedReviewFields(c.snapshot.PullRequest, end, c.opts.Assess)...)
 	}
 	c.snapshot.Freshness.ChangedFields = changed
 	if !c.retain(SourceFreshness, c.snapshot.Freshness) {

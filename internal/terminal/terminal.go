@@ -7,8 +7,6 @@ import (
 	"os"
 	"strings"
 	"unicode"
-
-	"golang.org/x/term"
 )
 
 // Style holds the color preference for one output stream. Its zero value
@@ -21,7 +19,7 @@ type Style struct {
 func For(w io.Writer) Style {
 	file, ok := w.(*os.File)
 	return Style{enabled: ok && file != nil && os.Getenv("NO_COLOR") == "" &&
-		!strings.EqualFold(os.Getenv("TERM"), "dumb") && term.IsTerminal(int(file.Fd()))}
+		!strings.EqualFold(os.Getenv("TERM"), "dumb") && supportsColor(file.Fd())}
 }
 
 func (s Style) Enabled() bool { return s.enabled }
