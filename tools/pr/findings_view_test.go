@@ -60,7 +60,7 @@ func TestFindingsShowsApprovalAndOpenThreadsOnSameHead(t *testing.T) {
 		t.Fatalf("incorrect counts: %+v", snapshot.OpenFindings)
 	}
 	var display bytes.Buffer
-	if err := writeText(&display, out.Bytes()); err != nil {
+	if err := writeText(&display, out.Bytes(), false); err != nil {
 		t.Fatal(err)
 	}
 	for _, part := range []string{"1 unresolved", "APPROVED with unresolved conversations", "reviewer", "client.go:42", "copilot", comment.URL, comment.CreatedAt.Format(time.RFC3339)[11:19], submitted.Format(time.RFC3339)[11:19], "Labels (hints)"} {
@@ -119,7 +119,7 @@ func TestFindingsCapsAndSanitizesUntrustedText(t *testing.T) {
 		t.Fatalf("bad output limits: %+v", output)
 	}
 	var out bytes.Buffer
-	if err := writeText(&out, data); err != nil {
+	if err := writeText(&out, data, false); err != nil {
 		t.Fatal(err)
 	}
 	if strings.ContainsAny(out.String(), "\x1b") || strings.Contains(out.String(), "\nforged") || strings.Contains(out.String(), "\nspoof") {

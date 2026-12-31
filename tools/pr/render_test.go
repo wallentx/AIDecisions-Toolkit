@@ -46,6 +46,18 @@ func TestRenderCompleteEvidencePreservesLargeIdentity(t *testing.T) {
 	}
 }
 
+func TestDefaultBudgetRetainsLargeReport(t *testing.T) {
+	s := renderFixture()
+	for i := 0; i < 25; i++ {
+		s.IssueComments = append(s.IssueComments, Comment{ID: int64(i + 1), Body: strings.Repeat("x", 6000)})
+	}
+	limits := defaults()
+	data, complete, err := render(s, limits.MaxOutputBytes, limits.TextLimit)
+	if err != nil || !complete || len(data) <= 128<<10 || len(data) > limits.MaxOutputBytes {
+		t.Fatalf("large report: %d bytes, complete=%t, err=%v", len(data), complete, err)
+	}
+}
+
 func TestRenderTextLimitMarksNestedSourceIncomplete(t *testing.T) {
 	snapshot := renderFixture()
 	snapshot.ReviewThreads = []ReviewThread{{ID: "T1", CommentsSource: evidence.Source{Complete: true}, Comments: []Comment{{NodeID: "C1", Body: "abc世界def"}}}}
@@ -128,7 +140,7 @@ func TestTextSummaryEscapesTerminalControlCharacters(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := writeText(&output, data); err != nil {
+	if err := writeText(&output, data, false); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(output.String(), "\x1b") || strings.Contains(output.String(), "\nforged row") {

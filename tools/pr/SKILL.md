@@ -27,11 +27,13 @@ Labels are hints. This focused view skips files, CI and ordinary PR comments.
 Use the full snapshot to check those sources.
 
 When the user asks who needs to act, `--assess --text` summarizes owners and
-actions, and `--assess --json` includes `assessment.items` with evidence links.
+actions. The `--assess --verbose` view includes classifications and short excerpts.
+The `--assess --json` view includes `assessment.items` with evidence links.
 Use this opt-in mode only when sharing bounded excerpts from review bodies,
 comments and replies with the configured Decisions provider is appropriate.
 It makes at most one model request. Use `--assess --dry-run` to check the
-selection locally. The `--text-limit 0` option disables inference.
+selection locally. The `--text-limit` setting applies to both the report and
+each model input field. The `--text-limit 0` option disables inference.
 
 Check `assessment.complete`, `sources.assessment`, and `waiting_on` before
 drawing conclusions. An approval can still include a fix or a follow-up.

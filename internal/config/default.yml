@@ -50,8 +50,8 @@ tools:
     gh: gh
     hostname: github.com
     timeout_seconds: 120
-    max_output_bytes: 131072
-    text_limit: 4000
+    max_output_bytes: 1048576
+    text_limit: 8000
   pr-delta:
     gh: gh
     hostname: github.com

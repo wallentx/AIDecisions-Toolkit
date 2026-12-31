@@ -66,7 +66,7 @@ var commands = map[string]string{
 		--inventory= --cache-dir= --cache-ttl= --refresh --no-cache --snapshot= --evidence= --records
 		--offset= --page-size= --min-sessions= --text-offset= --text-limit= --max-output-bytes=`,
 	"AID.pr": paged + `--pr= --page-size= --max-items= --max-comments= --max-retained-bytes=
-		--text-limit= --assess --findings --has-findings --provider= --model=`,
+		--text-limit= --assess --verbose --findings --has-findings --provider= --model=`,
 	"AID.pr-delta":     paged + "--pr= --reviewer= --since-commit= --max-commit-patches= --max-hunks= --text-limit=",
 	"AID.review-queue": github + "--owner= --reviewer= --workspace= --no-delta --max-prs= --delta-concurrency= --title-limit=",
 	"AID.runtime":      common + "--file= --host-manifest= --max-file-bytes= --text",

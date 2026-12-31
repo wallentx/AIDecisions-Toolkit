@@ -46,7 +46,7 @@ The default output is JSON for pipes and readable text for a terminal. `--json` 
 
 ## Bounds, failures, and exclusions
 
-Default bounds are 128 KiB output, 4,000 characters per text body, 100 records per page, 50 pages per source, 10,000 items, 25,000 comments, 200 requests, 16 MiB retained data, and 8 MiB per GitHub response. Output may be increased to 16 MiB with `--max-output-bytes`; a capped output or clipped body labels the affected source, makes the snapshot incomplete, and exits 3. The command never automatically retries with larger limits.
+Default bounds are 1 MiB of output, 8,000 characters per text body, 100 records per page, 50 pages per source, 10,000 items, 25,000 comments, 200 requests, 16 MiB of retained data, and 8 MiB per GitHub response. The `--text-limit` setting also bounds each feedback field in the 48 KiB assessment input. The `--max-output-bytes` option accepts up to 16 MiB. When a limit clips evidence, the command marks the affected source incomplete and exits 3. It never automatically retries with larger limits.
 
 The REST files endpoint is limited by GitHub to the first 3,000 files. Check runs expose GitHub's recent-suites limit (up to 1,000). These and other source limits remain visible in `sources`; a source error or a bound never means the source is complete.
 

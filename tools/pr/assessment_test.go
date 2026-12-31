@@ -273,6 +273,34 @@ func TestOwnershipConversationRolesAndResolution(t *testing.T) {
 	}
 }
 
+func TestAssessmentUsesReportTextLimit(t *testing.T) {
+	body := strings.Repeat("a", 4400) + "Please handle the last case."
+	for _, tc := range []struct {
+		name    string
+		limit   int
+		clipped bool
+	}{
+		{"default", defaults().TextLimit, false},
+		{"explicit cap", 2500, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := assessmentFixture()
+			s.PullRequest.ReviewDecision = "APPROVED"
+			s.Reviews = []Review{{ID: 1, State: "APPROVED", Body: body, Author: Actor{Login: "reviewer"}}}
+			opts := assessmentModel(t, func(f feedback) string {
+				if f.Body != body[:min(len(body), tc.limit)] || f.Clipped != tc.clipped {
+					t.Errorf("model received %d bytes, clipped=%t", len(f.Body), f.Clipped)
+				}
+				return "fix_now"
+			})
+			assessPR(t.Context(), &s, opts, tc.limit)
+			if s.Assessment.Complete == tc.clipped || s.Assessment.Items[0].Clipped != tc.clipped {
+				t.Fatalf("unexpected assessment: %+v", s.Assessment)
+			}
+		})
+	}
+}
+
 func TestAssessmentIncompleteAndCappedEvidence(t *testing.T) {
 	s := assessmentFixture()
 	s.PullRequest.ReviewDecision = "CHANGES_REQUESTED"
@@ -352,7 +380,7 @@ func TestHistoricalOpinionAndOutsideDiff(t *testing.T) {
 		}
 		return "informational"
 	})
-	assessPR(t.Context(), &s, opts, 4000)
+	assessPR(t.Context(), &s, opts, 2000)
 	if s.Assessment.Complete || !hasAction(s.Assessment, "author", "track_follow_up") || hasAction(s.Assessment, "author", "address_requested_changes") {
 		t.Fatalf("historical opinions: %+v", s.Assessment)
 	}
@@ -373,7 +401,7 @@ func TestAssessmentTextAndFailure(t *testing.T) {
 		t.Fatalf("unsafe failure: %v %v", err, complete)
 	}
 	var out bytes.Buffer
-	if err := writeText(&out, data); err != nil {
+	if err := writeText(&out, data, false); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "\x1b") || !strings.Contains(out.String(), "Waiting on: author") || !strings.Contains(out.String(), "investigate failed ci") || !strings.Contains(out.String(), "rate_limited") {

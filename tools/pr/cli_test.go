@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"aid/internal/config"
 	"aid/internal/github"
 )
 
@@ -28,6 +29,35 @@ func noAPI(t *testing.T) func(github.Client) API {
 	return func(github.Client) API {
 		t.Error("unexpected API construction")
 		return nil
+	}
+}
+
+func TestPRLimits(t *testing.T) {
+	fresh := filepath.Join(t.TempDir(), "fresh.yml")
+	if err := config.EnsureDefault(fresh); err != nil {
+		t.Fatal(err)
+	}
+	custom := configForCLI(t, "    max_output_bytes: 131072\n    text_limit: 4000\n")
+	for _, tc := range []struct {
+		name, path, maxBytes, textLimit string
+		flags                           []string
+	}{
+		{"built in", configForCLI(t, ""), "1048576", "8000", nil},
+		{"generated config", fresh, "1048576", "8000", nil},
+		{"existing config", custom, "131072", "4000", nil},
+		{"explicit flags", custom, "2097152", "0", []string{"--max-output-bytes", "2097152", "--text-limit", "0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errs bytes.Buffer
+			args := append([]string{"https://github.com/owner/repo/pull/42", "--dry-run", "--config", tc.path}, tc.flags...)
+			if code := run(args, &out, &errs, noAPI(t)); code != 0 {
+				t.Fatalf("dry run exit %d: %s", code, &errs)
+			}
+			limits := readRendered(t, out.Bytes())["limits"].(map[string]any)
+			if limits["max_output_bytes"] != json.Number(tc.maxBytes) || limits["text_limit"] != json.Number(tc.textLimit) {
+				t.Fatalf("unexpected limits: %v", limits)
+			}
+		})
 	}
 }
 
@@ -115,6 +145,40 @@ func TestCLIVersionDoesNotLoadConfiguration(t *testing.T) {
 	}
 }
 
+func TestCLIVerboseAssessment(t *testing.T) {
+	opts := assessmentModel(t, func(f feedback) string {
+		if f.Clipped || !strings.HasSuffix(f.Body, "end of review") {
+			t.Error("the model did not receive the entire review")
+		}
+		return "fix_now"
+	})
+	path := configForCLI(t, "    provider: gemini\n    model: gemini-decision-2\n    endpoint: "+opts.Endpoint+"\n")
+	api := fakeReviewFacts(reviewRequestPR(), reviewFactsResponse("", "", `"APPROVED"`))
+	api.restHook = func(endpoint string, out any) (bool, error) {
+		if !strings.Contains(endpoint, "/reviews?") {
+			return false, nil
+		}
+		return true, copyJSON(out, []restReview{{
+			ID: 1, NodeID: "review", User: restActor{Login: "reviewer"}, State: "APPROVED",
+			Body:    "Check the timeout.\n\x1b[2J" + strings.Repeat("a", 3000) + "end of review",
+			HTMLURL: "https://github.com/acme/widget/pull/7#pullrequestreview-1",
+		}})
+	}
+	var out, errs bytes.Buffer
+	args := []string{"https://github.com/acme/widget/pull/7", "--config", path, "--assess", "--verbose"}
+	if code := run(args, &out, &errs, func(github.Client) API { return api }); code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, &errs, &out)
+	}
+	for _, want := range []string{"verify and fix (1)", "fix now", "Check the timeout.", "#pullrequestreview-1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %s", want, &out)
+		}
+	}
+	if strings.Contains(out.String(), "\x1b") || strings.Contains(out.String(), "end of review") {
+		t.Fatal("verbose output exposed a terminal control sequence or the full review")
+	}
+}
+
 func TestCLIRejectsInvalidRequestsBeforeAPI(t *testing.T) {
 	configPath := configForCLI(t, "")
 	for _, args := range [][]string{
@@ -123,6 +187,9 @@ func TestCLIRejectsInvalidRequestsBeforeAPI(t *testing.T) {
 		{"--repo", "owner/repo", "--pr", "1", "--timeout", "NaN"},
 		{"--repo", "owner/repo", "--pr", "1", "--max-output-bytes", "32"},
 		{"--repo", "owner/repo", "--pr", "1", "--json", "--text"},
+		{"--repo", "owner/repo", "--pr", "1", "--verbose"},
+		{"--repo", "owner/repo", "--pr", "1", "--assess", "--verbose", "--json"},
+		{"--repo", "owner/repo", "--pr", "1", "--assess", "--verbose", "--has-findings"},
 		{"--repo", "owner/repo", "--pr", "1", "--page-size", "101"},
 		{"--repo", "owner/repo", "--pr", "1", "--max-requests", "1"},
 		{"https://github.com/owner/repo/pull/1", "--gh"},

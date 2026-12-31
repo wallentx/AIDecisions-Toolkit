@@ -87,6 +87,7 @@ text, or `--assess` separately for model-assisted triage.
 
 ```sh
 AID.pr --repo OWNER/REPO --pr 42 --assess --text
+AID.pr --repo OWNER/REPO --pr 42 --assess --verbose
 AID.pr --repo OWNER/REPO --pr 42 --assess --json | jq '.assessment'
 AID.pr --repo OWNER/REPO --pr 42 --assess --dry-run
 ```
@@ -102,6 +103,12 @@ thread, review or ordinary PR comment by ID and URL when available. The
 `classification` and `probability` describe the model's chosen category.
 A single review body receives one category, so check its text for additional
 requests. GitHub's formal `review_decision` is independent of that judgment.
+
+The `--assess --verbose` view shows the classification, short excerpt and
+link or ID for each retained item, including feedback with no pending action.
+It selects text output and makes no additional requests. An excerpt shows
+up to 180 characters. A clipping warning means the model received only
+part of the feedback or its reply context.
 
 | Owner | Evidence and suggested action |
 | --- | --- |
@@ -153,8 +160,8 @@ is someone else and review assignment is outstanding.
 
 One Decisions request covers up to 48 feedback items, with open threads first,
 then reviews and comments in reverse chronological order. The shared JSON
-input is capped at 48 KiB. Each text field uses at most 2,000 characters or
-`--text-limit`, whichever is smaller. The input includes untrusted review text,
+input is capped at 48 KiB. The `--text-limit` setting controls the number of
+characters per text field in both the report and the model input. The input includes untrusted review text,
 selected replies, up to three later author comments for context, and limited
 review metadata. It excludes PR descriptions, file patches and CI logs.
 The model request count is zero for closed or merged PRs, unstable snapshots,
@@ -260,8 +267,8 @@ Configuration follows the suite precedence: a command-line option overrides `too
 
 | Option | Default | Purpose |
 | --- | ---: | --- |
-| `--max-output-bytes` | 128 KiB | Encoded JSON evidence budget, configurable up to 16 MiB; text is a summary of that bounded packet |
-| `--text-limit` | 4,000 | Characters retained from each text body |
+| `--max-output-bytes` | 1 MiB | The JSON report can use up to 16 MiB when configured. Text output summarizes the same bounded report. |
+| `--text-limit` | 8,000 | This limit applies to each body in the report and each feedback field sent with `--assess`. |
 | `--page-size` | 100 | Records requested per page |
 | `--max-pages` | 50 | Pages per source |
 | `--max-items` | 10,000 | Retained source items |
@@ -273,7 +280,19 @@ Configuration follows the suite precedence: a command-line option overrides `too
 `--help` includes the supported numeric ranges. An invalid bound names the
 option, its range, and the supplied value, with exit code 2.
 
-Every JSON result has `output.max_bytes`, `output.text_limit`, `output.truncated`, `output.omitted_items`, and `output.truncated_bodies`. Truncated output also includes `output.retry_hint`. If a body is clipped or final output exceeds its limit, the relevant source is marked incomplete and the command exits 3. Rerun with a larger appropriate limit when that evidence is necessary; evidence is collected again and may have changed, because the command does not cache or automatically widen collection.
+Existing configurations can override the defaults through `tools.pr.max_output_bytes`
+and `tools.pr.text_limit`. The `--dry-run` preview shows the effective limits.
+
+| Source limitation | How to inspect more evidence |
+| --- | --- |
+| `output_budget` | A larger `--max-output-bytes` keeps more of the collected report. |
+| `body_text_limit` or `feedback_clipped` | A larger `--text-limit` keeps more of each body. The assessment also limits the number of later author comments it includes. |
+| `model_input_limit` | The combined feedback exceeded 48 KiB. A smaller `--text-limit` can fit more items, or you can inspect the full GitHub evidence with `--json` without `--assess`. |
+
+The snapshot's `output` object records the applied limits, `truncated`,
+`omitted_items` and `truncated_bodies`. Truncated output includes `retry_hint`.
+The command exits 3 for incomplete evidence. A rerun collects fresh evidence
+and can observe changes to the PR.
 
 ## Exit codes
 

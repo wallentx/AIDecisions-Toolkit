@@ -60,7 +60,7 @@ func defaults() settings {
 	return settings{GH: "gh", Hostname: "github.com", PageSize: collection.PerPage, MaxPages: collection.MaxPages,
 		MaxItems: collection.MaxItems, MaxComments: collection.MaxTotalComments, MaxRequests: collection.MaxRequests,
 		MaxRetainedBytes: collection.MaxRetainedBytes, MaxResponseBytes: 8 << 20,
-		MaxOutputBytes: 128 << 10, TextLimit: 4000}
+		MaxOutputBytes: 1 << 20, TextLimit: 8000}
 }
 
 func Run(args []string, _ io.Reader, stdout, stderr io.Writer) int {
@@ -85,8 +85,9 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 	maxRetained := flags.Int("max-retained-bytes", initial.MaxRetainedBytes, "maximum normalized evidence retained during collection")
 	maxResponse := flags.Int64("max-response-bytes", initial.MaxResponseBytes, "maximum bytes per GitHub response")
 	maxOutput := flags.Int("max-output-bytes", initial.MaxOutputBytes, "maximum encoded JSON result bytes")
-	textLimit := flags.Int("text-limit", initial.TextLimit, "maximum Unicode characters per body; 0 omits body text")
+	textLimit := flags.Int("text-limit", initial.TextLimit, "maximum characters per body in reports and model input; 0 omits text")
 	assess := flags.Bool("assess", false, "assess who should act next on the pull request")
+	verbose := flags.Bool("verbose", false, "show review excerpts and classifications with --assess (implies --text)")
 	findings := flags.Bool("findings", false, "show unresolved threads and review decisions without a model")
 	hasFindings := flags.Bool("has-findings", false, "answer yes, no or unknown about outstanding review feedback")
 	provider := flags.String("provider", "", "Decisions provider override for --assess")
@@ -103,6 +104,7 @@ func run(args []string, stdout, stderr io.Writer, newAPI func(github.Client) API
 AID.pr uses gh for read-only GitHub requests. By default it makes no model calls.
 Use --findings --text before approval to inspect open threads and their links.
 Use --has-findings for a short answer. Add --assess to check review prose when needed.
+Use --assess --verbose to see the feedback behind each action.
 With --assess, it may also check the author's repository permission. For open PRs
 with review activity, it sends review metadata and excerpts from reviews,
 comments, and replies to the selected provider in at most one request.
@@ -143,6 +145,9 @@ Exit 2: usage error. Exit 1: fatal error.
 	}
 	if *findings && (*assess || *hasFindings) {
 		return cliError(stderr, 2, "--findings cannot be combined with --assess or --has-findings")
+	}
+	if *verbose && (!*assess || *hasFindings || *jsonOutput) {
+		return cliError(stderr, 2, "--verbose requires --assess and cannot be combined with --has-findings or --json")
 	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
@@ -262,7 +267,7 @@ Exit 2: usage error. Exit 1: fatal error.
 	format := common.Output
 	if *jsonOutput {
 		format = "json"
-	} else if *textOutput {
+	} else if *textOutput || *verbose {
 		format = "text"
 	} else if format == "auto" {
 		format = "json"
@@ -282,7 +287,7 @@ Exit 2: usage error. Exit 1: fatal error.
 		return cliError(stderr, 1, "cannot encode evidence within output budget; increase --max-output-bytes")
 	}
 	if format == "text" {
-		err = writeText(stdout, encoded)
+		err = writeText(stdout, encoded, *verbose)
 	} else {
 		_, err = stdout.Write(encoded)
 	}

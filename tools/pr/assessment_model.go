@@ -118,9 +118,8 @@ func feedbackID(id int64, nodeID string) string {
 	return strconv.FormatInt(id, 10)
 }
 
-func collectFeedback(s Snapshot, a *Assessment, textLimit int) feedbackBatch {
+func collectFeedback(s Snapshot, a *Assessment, limit int) feedbackBatch {
 	var batch feedbackBatch
-	limit := min(2000, textLimit)
 	prAuthor := s.PullRequest.Author
 	type linked struct{ total, open int }
 	reviews := make(map[string]linked)

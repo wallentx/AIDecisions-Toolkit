@@ -300,7 +300,7 @@ func countTruncated(value any, field string) int {
 	return count
 }
 
-func writeText(w io.Writer, encoded []byte) error {
+func writeText(w io.Writer, encoded []byte, verbose bool) error {
 	// Decode the bounded packet so that omitted items stay omitted in text.
 	var result Snapshot
 	if err := json.Unmarshal(encoded, &result); err != nil {
@@ -325,7 +325,7 @@ func writeText(w io.Writer, encoded []byte) error {
 		writeFindings(&out, style, result)
 	}
 	if result.Assessment != nil {
-		writeAssessment(&out, style, *result.Assessment, pr)
+		writeAssessment(&out, style, *result.Assessment, pr, verbose)
 	}
 	if result.Scope != "findings" || !result.Complete {
 		keys := make([]string, 0, len(result.Sources))
@@ -458,7 +458,7 @@ func revisionText(commit, head string) string {
 	return "other commit"
 }
 
-func writeAssessment(out *strings.Builder, style terminal.Style, a Assessment, pr Metadata) {
+func writeAssessment(out *strings.Builder, style terminal.Style, a Assessment, pr Metadata, verbose bool) {
 	fmt.Fprintf(out, "\n%s %s (complete: %s, model requests: %d)\n", style.Title("Assessment:"), style.Accent(a.State), style.Status(strconv.FormatBool(a.Complete)), a.ModelRequests)
 	if len(a.WaitingOn) > 0 {
 		fmt.Fprintf(out, "Waiting on: %s\n", style.Warning(strings.Join(a.WaitingOn, ", ")))
@@ -477,10 +477,13 @@ func writeAssessment(out *strings.Builder, style terminal.Style, a Assessment, p
 		fmt.Fprintf(out, "Conversations: %d need resolution, %d need a reply.\n", a.OpenThreads, a.NeedsReply)
 	}
 	for _, item := range a.Items {
-		if item.Action == "" {
+		if item.Action == "" && !verbose {
 			continue
 		}
-		fmt.Fprintf(out, "  %s %q  %s: %s", item.Source, item.Author, item.Owner, strings.ReplaceAll(item.Action, "_", " "))
+		fmt.Fprintf(out, "  %s %q", item.Source, item.Author)
+		if item.Action != "" {
+			fmt.Fprintf(out, "  %s: %s", item.Owner, strings.ReplaceAll(item.Action, "_", " "))
+		}
 		if item.NeedsReply && item.Action != "respond" {
 			fmt.Fprint(out, ", reply")
 		}
@@ -496,6 +499,18 @@ func writeAssessment(out *strings.Builder, style terminal.Style, a Assessment, p
 			fmt.Fprintf(out, "  %q", item.ID)
 		}
 		fmt.Fprintln(out)
+		if verbose {
+			fmt.Fprint(out, "    ", style.Accent(strings.ReplaceAll(item.Classification, "_", " ")))
+			if item.Outdated {
+				fmt.Fprint(out, "  ", style.Muted("(outdated)"))
+			}
+			if item.Clipped {
+				fmt.Fprint(out, "  ", style.Warning("(model input clipped)"))
+			}
+			if item.Excerpt != "" {
+				fmt.Fprintf(out, "  %q", strings.Join(strings.Fields(item.Excerpt), " "))
+			}
+			fmt.Fprintln(out)
+		}
 	}
-
 }
